@@ -1,5 +1,5 @@
 {
-  "id": "ytJXKMlWxlEWP5HO",
+  "id": "fPTzNoFmRtMbZEPf",
   "name": "Meeting Agent - Webhook API",
   "nodes": [
     {
@@ -15,7 +15,8 @@
         "httpMethod": "POST",
         "path": "meeting-agent",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {},
+        "authentication": "basicAuth"
       },
       "webhookId": "0eb69528-26e9-4a28-a226-9fe97a20814e"
     },
@@ -30,7 +31,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const b = $input.first().json.body || {};\nconst today = new Date().toISOString().slice(0, 10);\nconst types = ['ingest_meeting', 'prepare_meeting', 'ask_question', 'list_commitments'];\nconst out = {\n  request_type: String(b.request_type || ''),\n  user_id: String(b.user_id || 'default-user'),\n  bank_id: String(b.bank_id || 'meeting-agent-test'),\n  today,\n  meeting_title: b.meeting_title || null,\n  meeting_date: b.meeting_date || null,\n  participants: Array.isArray(b.participants) ? b.participants : [],\n  text: b.text || '',\n  question: b.question || '',\n  person: b.person || '',\n  status_filter: b.status_filter || '',\n};\nlet error = null;\nif (!types.includes(out.request_type)) error = 'request_type must be one of: ' + types.join(', ');\nelse if (out.request_type === 'ingest_meeting' && !String(out.text).trim()) error = 'text (meeting notes or transcript) is required for ingest_meeting';\nelse if (out.request_type === 'ask_question' && !String(out.question).trim()) error = 'question is required for ask_question';\nelse if (out.request_type === 'prepare_meeting' && !out.participants.length && !out.meeting_title) error = 'participants or meeting_title is required for prepare_meeting';\nif (/^(dh-customer-test-user|dh-customer-demo-1)$/.test(out.bank_id)) error = 'This bank is protected and cannot be used.';\nif (error) out.route = 'invalid'; else out.route = out.request_type;\nout.error = error;\nreturn [{ json: out }];"
+        "jsCode": "const body = $input.first().json.body;\nconst b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};\nconst parts = new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',\n}).formatToParts(new Date()).filter((part) => part.type !== 'literal').map((part) => part.value);\nconst today = parts.join('-');\nconst types = ['ingest_meeting', 'prepare_meeting', 'ask_question', 'list_commitments', 'update_commitment'];\nconst validDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const parsed = new Date(Date.UTC(year, month - 1, day));\n  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;\n};\nconst participants = Array.isArray(b.participants)\n  ? b.participants.filter((person) => typeof person === 'string').slice(0, 50)\n    .map((person) => person.trim().slice(0, 120)).filter(Boolean)\n  : [];\nconst out = {\n  request_type: typeof b.request_type === 'string' ? b.request_type : '',\n  // The deployed Basic Auth credential represents this one private team.\n  // Request bodies can never select a different user's rows or Hindsight bank.\n  user_id: 'chaitanya-test',\n  bank_id: 'meeting-agent-test',\n  today,\n  meeting_title: typeof b.meeting_title === 'string' ? b.meeting_title.trim().slice(0, 200) || null : null,\n  meeting_date: b.meeting_date || null,\n  participants,\n  text: typeof b.text === 'string' ? b.text : '',\n  question: typeof b.question === 'string' ? b.question.trim() : '',\n  person: typeof b.person === 'string' ? b.person.trim().slice(0, 120) : '',\n  status_filter: typeof b.status_filter === 'string' ? b.status_filter.trim().slice(0, 40) : '',\n  from_date: b.from_date || null,\n  to_date: b.to_date || null,\n  meeting: typeof b.meeting === 'string' ? b.meeting.trim().slice(0, 120) : '',\n  commitment_id: typeof b.commitment_id === 'string' ? b.commitment_id.trim().slice(0, 100) : '',\n  status: typeof b.status === 'string' ? b.status.trim().slice(0, 40) : '',\n  completion_notes: typeof b.completion_notes === 'string' ? b.completion_notes.trim().slice(0, 500) : '',\n};\nconst statuses = ['open', 'new', 'pending', 'in progress', 'blocked', 'completed', 'cancelled', 'unconfirmed', 'overdue'];\nconst updateStatuses = ['New', 'Pending', 'In progress', 'Blocked', 'Completed', 'Cancelled', 'Unconfirmed'];\nlet error = null;\nif (!types.includes(out.request_type)) error = 'Choose a supported request_type.';\nelse if (out.request_type === 'ingest_meeting' && !out.text.trim()) error = 'text (meeting notes or transcript) is required for ingest_meeting';\nelse if (out.request_type === 'ingest_meeting' && out.text.length > 200000) error = 'Meeting text must be at most 200,000 characters.';\nelse if (out.request_type === 'ask_question' && !out.question) error = 'question is required for ask_question';\nelse if (out.request_type === 'ask_question' && out.question.length > 2000) error = 'Question must be at most 2,000 characters.';\nelse if (out.request_type === 'prepare_meeting' && !participants.length && !out.meeting_title) error = 'participants or meeting_title is required for prepare_meeting';\nelse if (out.request_type === 'update_commitment' && !out.commitment_id) error = 'commitment_id is required for update_commitment';\nelse if (out.request_type === 'update_commitment' && !updateStatuses.includes(out.status)) error = 'status must be New, Pending, In progress, Blocked, Completed, Cancelled, or Unconfirmed';\nelse if (out.request_type === 'update_commitment' && out.status === 'Completed' && !out.completion_notes) error = 'completion_notes are required to mark a commitment Completed';\nelse if (out.meeting_date && !validDate(out.meeting_date)) error = 'meeting_date must be a valid YYYY-MM-DD date';\nelse if (out.from_date && !validDate(out.from_date)) error = 'from_date must be a valid YYYY-MM-DD date';\nelse if (out.to_date && !validDate(out.to_date)) error = 'to_date must be a valid YYYY-MM-DD date';\nelse if (out.from_date && out.to_date && out.from_date > out.to_date) error = 'from_date must be on or before to_date';\nelse if (out.status_filter && !statuses.includes(out.status_filter.toLowerCase())) error = 'Unsupported status_filter';\nif (error) out.route = 'invalid';\nelse out.route = out.request_type;\nout.error = error;\nreturn [{ json: out }];\n"
       }
     },
     {
@@ -133,6 +134,28 @@
               },
               "renameOutput": true,
               "outputKey": "list_commitments"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "update_commitment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "update_commitment"
             }
           ]
         },
@@ -156,13 +179,14 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "4X6MAyIbc2r9k6MK"
+          "value": "pwPOeYatHX71JAOh"
         },
         "mode": "once",
         "options": {
           "waitForSubWorkflow": true
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "id": "66b7291a-e8ba-438f-b39b-bdb27e7820ce",
@@ -176,7 +200,7 @@
       "parameters": {
         "respondWith": "firstIncomingItem",
         "options": {
-          "responseCode": 200
+          "responseCode": "={{ $json.http_status || ($json.success === false ? 400 : 200) }}"
         }
       }
     },
@@ -194,13 +218,14 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "Yu8ZpACvTBbgQDRz"
+          "value": "apKufbJFoO3fHAva"
         },
         "mode": "once",
         "options": {
           "waitForSubWorkflow": true
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "id": "55ac9309-e8cc-4d3b-b009-257b730764ef",
@@ -216,13 +241,14 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "ck8bB0ZpLOiZJsQA"
+          "value": "NW0j3TGFqiCB7VWo"
         },
         "mode": "once",
         "options": {
           "waitForSubWorkflow": true
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "id": "65c135c9-fde2-4e15-a5ab-ac753a5d77c2",
@@ -238,13 +264,14 @@
         "workflowId": {
           "__rl": true,
           "mode": "id",
-          "value": "C808LJyuPzSziZ1I"
+          "value": "8mAULJ5uzfoWD8Vr"
         },
         "mode": "once",
         "options": {
           "waitForSubWorkflow": true
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "id": "92a9326a-0a96-4e51-8e7c-35888c01f70b",
@@ -257,8 +284,31 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const r = $input.first().json;\nreturn [{ json: { success: false, request_type: r.request_type || null, response: r.error || 'Invalid request', error: r.error || 'Invalid request' } }];"
+        "jsCode": "const request = $('Validate Request').first().json; const invalid = request.route === 'invalid'; const message = invalid ? request.error : 'The meeting service could not complete this request. Please retry later.'; return [{ json: { success: false, http_status: invalid ? 400 : 502, request_type: request.request_type || null, response: message, error: message } }];"
       }
+    },
+    {
+      "id": "953367b3-789a-4b6d-9ba9-e0c2e44d0c36",
+      "name": "Update Commitment",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "8mAULJ5uzfoWD8Vr"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
     }
   ],
   "connections": {
@@ -316,6 +366,13 @@
         ],
         [
           {
+            "node": "Update Commitment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Build Error Response",
             "type": "main",
             "index": 0
@@ -331,6 +388,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Build Error Response",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -339,6 +403,13 @@
         [
           {
             "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Response",
             "type": "main",
             "index": 0
           }
@@ -353,6 +424,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Build Error Response",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -364,6 +442,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Build Error Response",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -372,6 +457,24 @@
         [
           {
             "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Commitment": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Response",
             "type": "main",
             "index": 0
           }

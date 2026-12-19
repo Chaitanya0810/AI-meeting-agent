@@ -1,4 +1,32 @@
 [
-  {"user_id":"chaitanya-test","commitment_key":"C-3hksz3","description":"Send revised budget to Priya","owner":"Rahul","recipient":"Priya","source_meeting":"Project Atlas Kickoff (2026-12-10)","created_date":"2026-12-10","due_date":"2026-12-15","status":"New","evidence":"Rahul will send the revised budget to Priya by December 15. [meeting 2026-12-10]","last_updated":"2026-12-19"},
-  {"user_id":"chaitanya-test","commitment_key":"C-13dw7nc","description":"Share API integration plan with the team","owner":"Chaitanya","recipient":"team","source_meeting":"Project Atlas Kickoff (2026-12-10)","created_date":"2026-12-10","due_date":"2026-12-20","status":"New","evidence":"Chaitanya will share the API integration plan with the team by December 20. [meeting 2026-12-10]","last_updated":"2026-12-19"}
+  {
+    "user_id": "chaitanya-test",
+    "commitment_key": "C-3hksz3",
+    "description": "Send revised budget to Priya",
+    "owner": "Rahul",
+    "recipient": "Priya",
+    "source_meeting": "Project Atlas Kickoff (2026-12-10)",
+    "created_date": "2026-12-10",
+    "due_date": "2026-12-15",
+    "status": "New",
+    "evidence": "Rahul will send the revised budget to Priya by December 15. [meeting 2026-12-10]",
+    "last_updated": "2026-12-19",
+    "completion_date": "",
+    "completion_notes": ""
+  },
+  {
+    "user_id": "chaitanya-test",
+    "commitment_key": "C-13dw7nc",
+    "description": "Share API integration plan with the team",
+    "owner": "Chaitanya",
+    "recipient": "team",
+    "source_meeting": "Project Atlas Kickoff (2026-12-10)",
+    "created_date": "2026-12-10",
+    "due_date": "2026-12-20",
+    "status": "New",
+    "evidence": "Chaitanya will share the API integration plan with the team by December 20. [meeting 2026-12-10]",
+    "last_updated": "2026-12-19",
+    "completion_date": "",
+    "completion_notes": ""
+  }
 ]

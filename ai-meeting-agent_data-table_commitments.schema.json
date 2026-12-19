@@ -13,6 +13,8 @@
     {"name": "due_date", "type": "string"},
     {"name": "status", "type": "string"},
     {"name": "evidence", "type": "string"},
+    {"name": "completion_date", "type": "string"},
+    {"name": "completion_notes", "type": "string"},
     {"name": "last_updated", "type": "string"}
   ]
 }

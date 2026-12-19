@@ -21,6 +21,8 @@ n8n-export-credentials*/
 .n8n/
 # Tooling and OS
 node_modules/
+coverage/
+*.lcov
 *.log
 .DS_Store
 Thumbs.db
