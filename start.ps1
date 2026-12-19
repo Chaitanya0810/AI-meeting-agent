@@ -1,0 +1,21 @@
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) { throw 'Run .\setup.ps1 first.' }
+if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) { throw 'Ollama is required. Start the local Ollama service.' }
+$env:OLLAMA_BASE_URL = 'http://127.0.0.1:11434'
+$env:HINDSIGHT_API_LLM_PROVIDER = 'ollama'
+$env:HINDSIGHT_API_LLM_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:OLLAMA_MODEL = 'qwen2.5:1.5b'
+$env:HINDSIGHT_API_LLM_MODEL = 'qwen2.5:1.5b'
+$env:HINDSIGHT_API_LLM_MAX_CONCURRENT = '1'
+$env:HINDSIGHT_API_LLM_TIMEOUT = '300'
+$env:HINDSIGHT_API_RETAIN_LLM_TIMEOUT = '300'
+$env:HINDSIGHT_API_ENABLE_OBSERVATIONS = 'false'
+$env:PG0_HOME = Join-Path (Get-Location) 'data\pg0-home'
+$env:PG0_INSTALLATION_DIR = Join-Path (Get-Location) 'data\pg0-installation'
+$env:HINDSIGHT_API_EMBEDDINGS_PROVIDER = 'openai'
+$env:HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY = 'local-ollama'
+$env:HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL = 'nomic-embed-text'
+$env:HINDSIGHT_API_ENABLE_RERANKING = 'false'
+$env:HINDSIGHT_API_RERANKER_PROVIDER = 'rrf'
+& '.venv\Scripts\python.exe' -m uvicorn app:app --host 127.0.0.1 --port 8000

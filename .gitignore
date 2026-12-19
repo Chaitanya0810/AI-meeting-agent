@@ -16,14 +16,20 @@ credentials.json
 *.secret
 *.secrets
 config.local.*
-# n8n exports that may embed credentials
-n8n-export-credentials*/
-.n8n/
-# Tooling and OS
+
+# Python and local runtime files
+.venv/
+__pycache__/
+*.py[cod]
+data/
+*.log
+.pytest_cache/
+.ruff_cache/
+
+# Editor and OS files
 node_modules/
 coverage/
 *.lcov
-*.log
 .DS_Store
 Thumbs.db
 .vscode/
