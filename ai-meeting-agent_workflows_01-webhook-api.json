@@ -1,0 +1,401 @@
+{
+  "id": "ytJXKMlWxlEWP5HO",
+  "name": "Meeting Agent - Webhook API",
+  "nodes": [
+    {
+      "id": "1839f1aa-e5bb-4781-9c68-40bce3e0f840",
+      "name": "Meeting Agent Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "meeting-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "0eb69528-26e9-4a28-a226-9fe97a20814e"
+    },
+    {
+      "id": "61e4de52-b952-47ae-845a-289be4317725",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $input.first().json.body || {};\nconst today = new Date().toISOString().slice(0, 10);\nconst types = ['ingest_meeting', 'prepare_meeting', 'ask_question', 'list_commitments'];\nconst out = {\n  request_type: String(b.request_type || ''),\n  user_id: String(b.user_id || 'default-user'),\n  bank_id: String(b.bank_id || 'meeting-agent-test'),\n  today,\n  meeting_title: b.meeting_title || null,\n  meeting_date: b.meeting_date || null,\n  participants: Array.isArray(b.participants) ? b.participants : [],\n  text: b.text || '',\n  question: b.question || '',\n  person: b.person || '',\n  status_filter: b.status_filter || '',\n};\nlet error = null;\nif (!types.includes(out.request_type)) error = 'request_type must be one of: ' + types.join(', ');\nelse if (out.request_type === 'ingest_meeting' && !String(out.text).trim()) error = 'text (meeting notes or transcript) is required for ingest_meeting';\nelse if (out.request_type === 'ask_question' && !String(out.question).trim()) error = 'question is required for ask_question';\nelse if (out.request_type === 'prepare_meeting' && !out.participants.length && !out.meeting_title) error = 'participants or meeting_title is required for prepare_meeting';\nif (/^(dh-customer-test-user|dh-customer-demo-1)$/.test(out.bank_id)) error = 'This bank is protected and cannot be used.';\nif (error) out.route = 'invalid'; else out.route = out.request_type;\nout.error = error;\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "0458fbbe-a714-4c7f-8fc6-e0de2af73730",
+      "name": "Route Request",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "ingest_meeting",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ingest_meeting"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "prepare_meeting",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "prepare_meeting"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "ask_question",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ask_question"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "list_commitments",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "list_commitments"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "invalid"
+        }
+      }
+    },
+    {
+      "id": "1102e220-5a39-44ca-acbf-c8488369ef8a",
+      "name": "Ingest Meeting",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4X6MAyIbc2r9k6MK"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "66b7291a-e8ba-438f-b39b-bdb27e7820ce",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "17788e0b-9b48-469e-b98d-8d392c54b9b7",
+      "name": "Prepare Briefing",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        450
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Yu8ZpACvTBbgQDRz"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "55ac9309-e8cc-4d3b-b009-257b730764ef",
+      "name": "Answer Question",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        600
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "ck8bB0ZpLOiZJsQA"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "65c135c9-fde2-4e15-a5ab-ac753a5d77c2",
+      "name": "List Commitments",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        750
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "C808LJyuPzSziZ1I"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "92a9326a-0a96-4e51-8e7c-35888c01f70b",
+      "name": "Build Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        900
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json;\nreturn [{ json: { success: false, request_type: r.request_type || null, response: r.error || 'Invalid request', error: r.error || 'Invalid request' } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Meeting Agent Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Route Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Request": {
+      "main": [
+        [
+          {
+            "node": "Ingest Meeting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Briefing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Answer Question",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ingest Meeting": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Briefing": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Question": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Commitments": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Response": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodeGroups": [
+    {
+      "id": "e6aa654e-abb1-4648-af95-ce50121a2765",
+      "name": "Route and run the meeting action",
+      "nodeIds": [
+        "0458fbbe-a714-4c7f-8fc6-e0de2af73730",
+        "1102e220-5a39-44ca-acbf-c8488369ef8a",
+        "17788e0b-9b48-469e-b98d-8d392c54b9b7",
+        "55ac9309-e8cc-4d3b-b009-257b730764ef",
+        "65c135c9-fde2-4e15-a5ab-ac753a5d77c2",
+        "92a9326a-0a96-4e51-8e7c-35888c01f70b",
+        "66b7291a-e8ba-438f-b39b-bdb27e7820ce"
+      ],
+      "description": "Picks the matching action, calls the ingest, briefing, question or commitment workflow (or builds a clear error), and sends the JSON reply."
+    }
+  ]
+}

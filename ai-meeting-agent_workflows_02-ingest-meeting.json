@@ -1,0 +1,481 @@
+{
+  "id": "4X6MAyIbc2r9k6MK",
+  "name": "Meeting Agent - Ingest and Post-Meeting Processing",
+  "nodes": [
+    {
+      "id": "7b0a4afd-12c8-4380-b4e2-4f4f2f33f5ce",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "8b2f7211-7910-4605-b5be-8bb7935db8f9",
+      "name": "Build Recall Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst names = (r.participants || []).join(', ');\nconst q = 'Earlier meetings, commitments, promises, decisions and unresolved issues involving ' + (names || 'the participants') + '. Meeting: ' + (r.meeting_title || '') + '.';\nreturn [{ json: { ...r, recall_body: { query: q, budget: 'mid', max_tokens: 2500 } } }];"
+      }
+    },
+    {
+      "id": "67741d9c-d6f3-4eca-98c5-62f837fdd4f3",
+      "name": "Recall Memories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hindsight.vectorize.io/v1/default/banks/{{ encodeURIComponent($json.bank_id) }}/memories/recall",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.recall_body }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "2tALmc5YdaZIEY56",
+          "name": "Hindsight API (Chaitanya)"
+        }
+      }
+    },
+    {
+      "id": "0beff632-0f6f-48a7-9994-2a4d5afa10a7",
+      "name": "Get Commitments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "commitments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "user_id",
+              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "e1090bb7-5310-453f-9638-79848f324fbd",
+      "name": "Build Extraction Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const req = $('Start').first().json;\nconst rec = $('Recall Memories').first().json;\nconst mems = (rec.results || []).slice(0, 40).map(m => '- [' + (m.mentioned_at || m.occurred_start || 'undated') + '] ' + m.text).join('\\n') || '(none)';\nconst rows = $input.all().map(i => i.json).filter(r => r.commitment_key);\nconst existing = rows.map(r => '- key=' + r.commitment_key + ' | ' + r.description + ' | owner=' + (r.owner || 'unknown') + ' | due=' + (r.due_date || 'none') + ' | status=' + r.status + ' | from ' + r.source_meeting).join('\\n') || '(none)';\nconst system = 'You extract structured meeting knowledge. Output ONLY one JSON object. Never invent facts: use null or [] when something is not stated. Distinguish promises/commitments from suggestions and from ideas merely discussed. Only mark a commitment Completed if the text gives evidence it was delivered or done, and quote that evidence. Only set due_date if a deadline is explicitly stated (resolve it to YYYY-MM-DD using the meeting date; if the year is not stated use the meeting date year). If the owner is unclear set owner to null and owner_certain to false. Never silently change an existing commitment owner. To update an earlier commitment reuse its existing key in existing_key; otherwise existing_key is null. Do not create a new commitment for something already tracked.';\nconst prompt = 'TODAY: ' + req.today + '\\nMEETING TITLE (given): ' + (req.meeting_title || 'not given') + '\\nMEETING DATE (given): ' + (req.meeting_date || 'not given') + '\\nPARTICIPANTS (given): ' + ((req.participants || []).join(', ') || 'not given') + '\\n\\nTRACKED COMMITMENTS:\\n' + existing + '\\n\\nRELEVANT EARLIER MEMORIES:\\n' + mems + '\\n\\nNEW MEETING TEXT:\\n' + req.text + '\\n\\nReturn JSON with exactly these keys:\\n{\"meeting\":{\"title\":str|null,\"date\":\"YYYY-MM-DD\"|null,\"participants\":[{\"name\":str,\"role\":str|null}]},\"topics\":[str],\"important_statements\":[str],\"decisions\":[{\"text\":str,\"changes_earlier_decision\":bool,\"note\":str|null}],\"commitments\":[{\"existing_key\":str|null,\"description\":str,\"owner\":str|null,\"owner_certain\":bool,\"recipient\":str|null,\"due_date\":\"YYYY-MM-DD\"|null,\"status\":\"New\"|\"Pending\"|\"In progress\"|\"Completed\"|\"Cancelled\"|\"Unconfirmed\",\"evidence\":str}],\"suggestions\":[str],\"pending_questions\":[str],\"unresolved_issues\":[str],\"follow_up_expectations\":[str],\"preferences_and_context\":[str],\"contradictions_with_earlier\":[str],\"memo\":str,\"warnings\":[str]}\\n\"memo\" is a factual third-person synopsis (max 300 words) for long-term memory: who attended, what was decided, who promised what by when, what is still open, and any change versus earlier meetings. Include the meeting date.';\nreturn [{ json: { system, prompt } }];"
+      }
+    },
+    {
+      "id": "dc740b34-6fe8-4ddf-9466-5aea2ce25e23",
+      "name": "Extract Meeting Facts",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        300,
+        450
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "={{ $json.system }}"
+            }
+          ]
+        },
+        "batching": {}
+      }
+    },
+    {
+      "id": "7e7525f7-5718-4215-a416-6f9c8189bdd9",
+      "name": "Groq Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        100,
+        450
+      ],
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "pXkXytqdzWgHVsXi",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "id": "2402ead6-6d81-4f09-b7e8-147eb7bb4190",
+      "name": "Process Extraction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        450
+      ],
+      "parameters": {
+        "jsCode": "const req = $('Start').first().json;\nconst today = req.today;\nconst warnings = [];\nlet ex;\ntry {\n  const raw = String($input.first().json.text || '').replace(/^\\s*```(json)?/i, '').replace(/```\\s*$/, '').trim();\n  ex = JSON.parse(raw);\n} catch (e) { throw new Error('LLM did not return valid JSON: ' + e.message); }\nconst slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');\nconst hash = s => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return h.toString(36); };\nconst isDate = d => /^\\d{4}-\\d{2}-\\d{2}$/.test(d || '');\nconst existing = {};\n$('Get Commitments').all().map(i => i.json).filter(r => r.commitment_key).forEach(r => { existing[r.commitment_key] = r; });\nconst title = req.meeting_title || (ex.meeting && ex.meeting.title) || 'Untitled meeting';\nlet mdate = isDate(req.meeting_date) ? req.meeting_date : (ex.meeting && isDate(ex.meeting.date) ? ex.meeting.date : null);\nif (!mdate) { mdate = today; warnings.push('No meeting date found; recorded under the ingestion date ' + today + '.'); }\nconst people = ((ex.meeting && ex.meeting.participants) || []).map(p => p.name).filter(Boolean);\n(req.participants || []).forEach(p => { if (!people.includes(p)) people.push(p); });\nconst OPEN = ['New', 'Pending', 'In progress', 'Unconfirmed'];\nconst STATUSES = OPEN.concat(['Completed', 'Cancelled']);\nconst rows = [];\n(ex.commitments || []).forEach((c, idx) => {\n  const prev = c.existing_key && existing[c.existing_key] ? existing[c.existing_key] : null;\n  if (c.existing_key && !prev) warnings.push('Model referenced unknown commitment key ' + c.existing_key + '; treated as new.');\n  let status = STATUSES.includes(c.status) ? c.status : 'Unconfirmed';\n  if (status === 'Completed' && !(c.evidence && c.evidence.trim())) { status = 'Pending'; warnings.push('Completion without evidence was not accepted: ' + c.description); }\n  let owner = c.owner || '';\n  if (prev) {\n    if (owner && prev.owner && owner.toLowerCase() !== prev.owner.toLowerCase()) warnings.push('Possible owner change for \"' + prev.description + '\" (' + prev.owner + ' -> ' + owner + ') was NOT applied; please confirm.');\n    owner = prev.owner || owner;\n  }\n  if (!owner || c.owner_certain === false) { if (!prev) status = status === 'Completed' ? status : 'Unconfirmed'; warnings.push('Owner uncertain for: ' + c.description); }\n  const due = isDate(c.due_date) ? c.due_date : (prev ? prev.due_date || '' : '');\n  if (!due) warnings.push('No deadline stated for: ' + c.description);\n  const key = prev ? prev.commitment_key : 'C-' + hash(slug(req.user_id) + '|' + slug(c.description) + '|' + slug(owner) + '|' + mdate);\n  rows.push({\n    user_id: req.user_id, commitment_key: key, description: prev ? prev.description : c.description, owner,\n    recipient: c.recipient || (prev ? prev.recipient || '' : ''), source_meeting: prev ? prev.source_meeting : title + ' (' + mdate + ')',\n    created_date: prev ? prev.created_date : mdate, due_date: due, status,\n    evidence: (c.evidence || '').slice(0, 500) + ' [meeting ' + mdate + ']', last_updated: today,\n  });\n});\nconst L = [];\nL.push('Meeting: ' + title + ' on ' + mdate + '. Participants: ' + (people.join(', ') || 'not stated') + '.');\nL.push(ex.memo || '');\nrows.forEach(r => L.push('Commitment ' + r.commitment_key + ': ' + (r.owner || 'owner unknown') + ' -> ' + (r.recipient || 'unspecified') + ': ' + r.description + '. Due: ' + (r.due_date || 'no deadline stated') + '. Status as of ' + mdate + ': ' + r.status + '. Evidence: ' + r.evidence));\n(ex.decisions || []).forEach(d => L.push('Decision' + (d.changes_earlier_decision ? ' (changes an earlier decision)' : '') + ': ' + d.text + (d.note ? ' - ' + d.note : '')));\n(ex.unresolved_issues || []).forEach(u => L.push('Unresolved issue: ' + u));\n(ex.pending_questions || []).forEach(u => L.push('Pending question: ' + u));\n(ex.suggestions || []).forEach(u => L.push('Suggestion (not a commitment): ' + u));\n(ex.preferences_and_context || []).forEach(u => L.push('Context/preference: ' + u));\n(ex.contradictions_with_earlier || []).forEach(u => L.push('Contradiction with earlier record: ' + u));\nconst docId = slug(req.user_id) + '|' + mdate + '|' + slug(title);\nconst retain_body = { items: [{ content: L.filter(Boolean).join('\\n'), context: 'Meeting \"' + title + '\" on ' + mdate, timestamp: mdate + 'T09:00:00Z', document_id: docId, tags: ['user:' + slug(req.user_id)].concat(people.map(p => 'person:' + slug(p))), metadata: { meeting_title: title, meeting_date: mdate, user_id: req.user_id } }] };\nconst report = { meeting: { title, date: mdate, participants: ex.meeting ? ex.meeting.participants : [] }, topics: ex.topics || [], decisions: ex.decisions || [], new_or_updated_commitments: rows, pending_questions: ex.pending_questions || [], unresolved_issues: ex.unresolved_issues || [], follow_up_expectations: ex.follow_up_expectations || [], suggestions_not_commitments: ex.suggestions || [], contradictions_with_earlier: ex.contradictions_with_earlier || [] };\nreturn [{ json: { bank_id: req.bank_id, request_type: req.request_type, retain_body, rows, report, warnings: warnings.concat(ex.warnings || []), document_id: docId } }];"
+      }
+    },
+    {
+      "id": "409e118c-c9a2-4d28-83e7-8ce39a712a94",
+      "name": "Retain Memories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        700,
+        450
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hindsight.vectorize.io/v1/default/banks/{{ encodeURIComponent($json.bank_id) }}/memories",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.retain_body }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "2tALmc5YdaZIEY56",
+          "name": "Hindsight API (Chaitanya)"
+        }
+      }
+    },
+    {
+      "id": "34861447-6437-45a2-82af-094d05c377c2",
+      "name": "Split Commitment Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        450
+      ],
+      "parameters": {
+        "jsCode": "const rows = $('Process Extraction').first().json.rows;\nif (!rows.length) return [{ json: { skip: true } }];\nreturn rows.map(r => ({ json: { ...r, skip: false } }));"
+      }
+    },
+    {
+      "id": "c79a4ac9-571a-4cf3-972e-93c3e8af665f",
+      "name": "Has Commitments",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        450
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.skip }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "false"
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6fb53003-0f2b-4d31-8fdf-06bdc185ae0f",
+      "name": "Upsert Commitment",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1300,
+        450
+      ],
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "commitments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "commitment_key",
+              "keyValue": "={{ $json.commitment_key }}"
+            },
+            {
+              "keyName": "user_id",
+              "keyValue": "={{ $json.user_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "user_id": "={{ $json.user_id }}",
+            "commitment_key": "={{ $json.commitment_key }}",
+            "description": "={{ $json.description }}",
+            "owner": "={{ $json.owner }}",
+            "recipient": "={{ $json.recipient }}",
+            "source_meeting": "={{ $json.source_meeting }}",
+            "created_date": "={{ $json.created_date }}",
+            "due_date": "={{ $json.due_date }}",
+            "status": "={{ $json.status }}",
+            "evidence": "={{ $json.evidence }}",
+            "last_updated": "={{ $json.last_updated }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0c92e38b-424a-40da-9d1f-e61ed104371c",
+      "name": "Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        600
+      ],
+      "parameters": {
+        "jsCode": "const p = $('Process Extraction').first().json;\nconst r = p.report;\nconst n = r.new_or_updated_commitments.length;\nconst response = 'Processed \"' + r.meeting.title + '\" (' + r.meeting.date + '). Stored to memory: ' + r.topics.length + ' topic(s), ' + r.decisions.length + ' decision(s), ' + n + ' commitment(s) created or updated, ' + r.unresolved_issues.length + ' unresolved issue(s).';\nconst out = { success: true, request_type: p.request_type, response, meeting_report: r, commitments: r.new_or_updated_commitments.map(c => ({ commitment_id: c.commitment_key, description: c.description, owner: c.owner || null, recipient: c.recipient || null, source_meeting: c.source_meeting, created_date: c.created_date, due_date: c.due_date || null, status: c.status, supporting_evidence: c.evidence, last_updated: c.last_updated })), memories_used: { retained_document_id: p.document_id } };\nif (p.warnings.length) out.warnings = p.warnings;\nreturn [{ json: out }];"
+      },
+      "executeOnce": true
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Build Recall Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Recall Query": {
+      "main": [
+        [
+          {
+            "node": "Recall Memories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recall Memories": {
+      "main": [
+        [
+          {
+            "node": "Get Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Commitments": {
+      "main": [
+        [
+          {
+            "node": "Build Extraction Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Extraction Prompt": {
+      "main": [
+        [
+          {
+            "node": "Extract Meeting Facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Meeting Facts": {
+      "main": [
+        [
+          {
+            "node": "Process Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Meeting Facts",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Extraction": {
+      "main": [
+        [
+          {
+            "node": "Retain Memories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retain Memories": {
+      "main": [
+        [
+          {
+            "node": "Split Commitment Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Commitment Rows": {
+      "main": [
+        [
+          {
+            "node": "Has Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Commitments": {
+      "main": [
+        [
+          {
+            "node": "Upsert Commitment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Commitment": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [
+    {
+      "id": "a9bae410-6cc5-4c43-b455-44de6443bb94",
+      "name": "Recall prior context",
+      "nodeIds": [
+        "8b2f7211-7910-4605-b5be-8bb7935db8f9",
+        "67741d9c-d6f3-4eca-98c5-62f837fdd4f3",
+        "0beff632-0f6f-48a7-9994-2a4d5afa10a7"
+      ],
+      "description": "Takes the new meeting text and pulls related earlier memories and tracked commitments for comparison."
+    },
+    {
+      "id": "373cb891-6a9c-43b8-b380-0944c0c7594f",
+      "name": "Extract meeting facts",
+      "nodeIds": [
+        "e1090bb7-5310-453f-9638-79848f324fbd",
+        "dc740b34-6fe8-4ddf-9466-5aea2ce25e23",
+        "7e7525f7-5718-4215-a416-6f9c8189bdd9",
+        "2402ead6-6d81-4f09-b7e8-147eb7bb4190"
+      ],
+      "description": "One AI call extracts topics, decisions and commitments, then rules check statuses, deadlines and owners."
+    },
+    {
+      "id": "54e6ae47-0d94-4bbb-980d-8c2f66ad8a9c",
+      "name": "Save to memory",
+      "nodeIds": [
+        "409e118c-c9a2-4d28-83e7-8ce39a712a94",
+        "34861447-6437-45a2-82af-094d05c377c2"
+      ],
+      "description": "Stores the meeting synopsis and commitment facts in long-term memory, then prepares commitment rows."
+    },
+    {
+      "id": "f37230ad-4e25-4174-a29f-b875c2f1b936",
+      "name": "Update commitments and report",
+      "nodeIds": [
+        "c79a4ac9-571a-4cf3-972e-93c3e8af665f",
+        "6fb53003-0f2b-4d31-8fdf-06bdc185ae0f",
+        "0c92e38b-424a-40da-9d1f-e61ed104371c"
+      ],
+      "description": "Updates the commitment table without duplicates and returns the post-meeting report."
+    }
+  ]
+}

@@ -1,0 +1,270 @@
+{
+  "id": "ck8bB0ZpLOiZJsQA",
+  "name": "Meeting Agent - Question Answering",
+  "nodes": [
+    {
+      "id": "d8e8a8ce-6ee1-4468-bce1-182f22d4d394",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "d1a0857d-9dee-4705-9d29-b480ad7b6e2a",
+      "name": "Build Recall Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json;\nreturn [{ json: { ...r, recall_body: { query: r.question, budget: 'high', max_tokens: 4000 } } }];"
+      }
+    },
+    {
+      "id": "30e62eaa-dff9-4f22-8838-67d98718d85e",
+      "name": "Recall Memories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hindsight.vectorize.io/v1/default/banks/{{ encodeURIComponent($json.bank_id) }}/memories/recall",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.recall_body }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "2tALmc5YdaZIEY56",
+          "name": "Hindsight API (Chaitanya)"
+        }
+      }
+    },
+    {
+      "id": "dd3279e4-db05-4964-817b-e5b00b853745",
+      "name": "Get Commitments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "commitments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "user_id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "beae675f-cc9b-4746-a2b8-19d226181d17",
+      "name": "Build Answer Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const req = $('Start').first().json;\nconst results = ($('Recall Memories').first().json.results) || [];\nconst mems = results.slice(0, 40).map((m, i) => '[M' + (i + 1) + '] (' + (m.mentioned_at || m.occurred_start || 'undated') + ') ' + m.text).join('\\n') || '(none)';\nconst rows = $input.all().map(i => i.json).filter(r => r.commitment_key).map(r => ({ ...r, status: (['New', 'Pending', 'In progress', 'Unconfirmed'].includes(r.status) && (r.due_date || '').length === 10 && r.due_date < req.today) ? 'Overdue' : r.status }));\nconst cm = rows.map(r => '- ' + r.description + ' | owner=' + (r.owner || 'unknown') + ' | due=' + (r.due_date || 'none') + ' | status=' + r.status + ' | from ' + r.source_meeting + ' | evidence: ' + (r.evidence || 'none')).join('\\n') || '(none)';\nconst system = 'You answer questions about past meetings using ONLY the provided memories and tracked commitments. If the answer is not supported, say you do not have that information. Never guess. If sources conflict, say so and prefer the most recent. Output ONLY one JSON object.';\nconst prompt = 'TODAY: ' + req.today + '\\nQUESTION: ' + req.question + '\\n\\nMEMORIES:\\n' + mems + '\\n\\nTRACKED COMMITMENTS:\\n' + cm + '\\n\\nReturn JSON: {\"answer\":str,\"answerable\":bool,\"sources\":[str],\"warnings\":[str]} where sources lists the memory tags (M1...) or meeting names relied on.';\nreturn [{ json: { prompt, system, memory_count: results.length, commitments_raw: rows } }];"
+      }
+    },
+    {
+      "id": "55ca9329-7f83-4dfb-be38-9d3d9c303979",
+      "name": "Answer Question",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        300,
+        450
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "={{ $json.system }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6d5af4e4-c13e-4b2f-a806-320fd9441bec",
+      "name": "Groq Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        100,
+        450
+      ],
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "pXkXytqdzWgHVsXi",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "id": "f08b2692-bec0-40e6-a2ed-3ef8fc27c97c",
+      "name": "Format Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        450
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const ctx = $('Build Answer Prompt').first().json;\nconst raw = String($input.first().json.text || '{}').replace(/^\\s*```(json)?/i, '').replace(/```\\s*$/, '');\nlet b; const warnings = [];\ntry { b = JSON.parse(raw); } catch (e) { b = {}; warnings.push('The model returned unparseable output.'); }\nconst text = b.answer || 'I do not have enough stored information to answer that.';\nreturn [{ json: { success: true, request_type: 'ask_question', response: text, answerable: b.answerable !== false, sources: Array.isArray(b.sources) ? b.sources : [], commitments: ctx.commitments_raw, memories_used: { count: ctx.memory_count }, warnings: warnings.concat(Array.isArray(b.warnings) ? b.warnings : []) } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Build Recall Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Recall Query": {
+      "main": [
+        [
+          {
+            "node": "Recall Memories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recall Memories": {
+      "main": [
+        [
+          {
+            "node": "Get Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Commitments": {
+      "main": [
+        [
+          {
+            "node": "Build Answer Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Answer Prompt": {
+      "main": [
+        [
+          {
+            "node": "Answer Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Question": {
+      "main": [
+        [
+          {
+            "node": "Format Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Answer Question",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodeGroups": [
+    {
+      "id": "23e9214a-c12e-4c60-8a8e-2cd32264a1c9",
+      "name": "Recall context",
+      "nodeIds": [
+        "d1a0857d-9dee-4705-9d29-b480ad7b6e2a",
+        "30e62eaa-dff9-4f22-8838-67d98718d85e",
+        "dd3279e4-db05-4964-817b-e5b00b853745"
+      ],
+      "description": "Searches long-term memory and the commitment table for the question."
+    },
+    {
+      "id": "9cce6585-27cf-4073-9ae3-cac6b7466766",
+      "name": "Answer from memory",
+      "nodeIds": [
+        "beae675f-cc9b-4746-a2b8-19d226181d17",
+        "55ca9329-7f83-4dfb-be38-9d3d9c303979",
+        "6d5af4e4-c13e-4b2f-a806-320fd9441bec",
+        "f08b2692-bec0-40e6-a2ed-3ef8fc27c97c"
+      ],
+      "description": "One AI call answers using only recalled memory and says so when it does not know."
+    }
+  ]
+}

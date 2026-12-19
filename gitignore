@@ -1,0 +1,28 @@
+# Secrets and credentials
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets/
+secrets.*
+credentials/
+credentials.json
+*credentials*.json
+*.secret
+*.secrets
+config.local.*
+# n8n exports that may embed credentials
+n8n-export-credentials*/
+.n8n/
+# Tooling and OS
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

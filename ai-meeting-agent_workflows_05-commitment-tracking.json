@@ -1,0 +1,91 @@
+{
+  "id": "C808LJyuPzSziZ1I",
+  "name": "Meeting Agent - Commitment Tracking",
+  "nodes": [
+    {
+      "id": "f6874c63-647e-4ec5-9dbf-f6d3d9e2d076",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "dd068d49-756a-46e8-8460-b35df4070892",
+      "name": "Get Commitments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        300,
+        300
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "commitments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "user_id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7be1d8a2-8067-4817-989a-08fa1ac70cc9",
+      "name": "Evaluate Commitments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const req = $('Start').first().json;\nconst today = req.today;\nconst rows = $input.all().map(i => i.json).filter(r => r.commitment_key);\nconst OPEN = ['New', 'Pending', 'In progress', 'Unconfirmed'];\nconst isDate = d => /^\\d{4}-\\d{2}-\\d{2}$/.test(d || '');\nconst eff = r => (OPEN.includes(r.status) && isDate(r.due_date) && r.due_date < today) ? 'Overdue' : r.status;\nlet list = rows.map(r => ({\n  commitment_id: r.commitment_key, description: r.description, owner: r.owner || null,\n  recipient: r.recipient || null, source_meeting: r.source_meeting, created_date: r.created_date,\n  due_date: r.due_date || null, status: eff(r), supporting_evidence: r.evidence, last_updated: r.last_updated,\n}));\nconst person = (req.person || '').toLowerCase();\nif (person) list = list.filter(c => ((c.owner || '') + ' ' + (c.recipient || '') + ' ' + c.description).toLowerCase().includes(person));\nconst sf = (req.status_filter || '').toLowerCase();\nif (sf === 'open') list = list.filter(c => c.status !== 'Completed' && c.status !== 'Cancelled');\nelse if (sf) list = list.filter(c => c.status.toLowerCase() === sf);\nconst n = s => list.filter(c => c.status === s).length;\nconst line = c => '- ' + c.description + ' (owner: ' + (c.owner || 'unknown') + ', due: ' + (c.due_date || 'no deadline') + ', status: ' + c.status + ')';\nconst overdue = list.filter(c => c.status === 'Overdue');\nconst open = list.filter(c => ['New', 'Pending', 'In progress', 'Unconfirmed'].includes(c.status));\nlet response;\nif (!list.length) response = 'No tracked commitments found' + (person ? ' for ' + req.person : '') + '.';\nelse response = 'As of ' + today + ': ' + list.length + ' commitment(s): ' + n('Overdue') + ' overdue, ' + open.length + ' open, ' + n('Completed') + ' completed, ' + n('Cancelled') + ' cancelled.' +\n  (overdue.length ? '\\nOverdue:\\n' + overdue.map(line).join('\\n') : '') +\n  (open.length ? '\\nOpen:\\n' + open.map(line).join('\\n') : '');\nconst out = { success: true, request_type: 'commitments', response, commitments: list };\nif (list.some(c => !c.due_date)) out.warnings = ['Some commitments have no deadline, so they cannot be judged overdue.'];\nreturn [{ json: out }];"
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Get Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Commitments": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

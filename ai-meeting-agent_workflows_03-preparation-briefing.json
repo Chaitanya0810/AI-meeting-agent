@@ -1,0 +1,270 @@
+{
+  "id": "Yu8ZpACvTBbgQDRz",
+  "name": "Meeting Agent - Preparation Briefing",
+  "nodes": [
+    {
+      "id": "acf2a8fa-4832-4189-aea4-6a7934f6f8b1",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "71e207c1-124d-410a-b2ae-f626f43621fa",
+      "name": "Build Recall Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json;\nconst names = (r.participants || []).join(', ');\nconst q = 'Everything known about ' + (names || 'the participants') + ': earlier meetings, decisions, promises, open commitments, unresolved issues, preferences and concerns. Upcoming meeting: ' + (r.meeting_title || 'not given') + '.';\nreturn [{ json: { ...r, recall_body: { query: q, budget: 'mid', max_tokens: 3000 } } }];"
+      }
+    },
+    {
+      "id": "1ece19a3-5fc0-4ef8-b02a-b6b44bb80045",
+      "name": "Recall Memories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hindsight.vectorize.io/v1/default/banks/{{ encodeURIComponent($json.bank_id) }}/memories/recall",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.recall_body }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "2tALmc5YdaZIEY56",
+          "name": "Hindsight API (Chaitanya)"
+        }
+      }
+    },
+    {
+      "id": "dc29737c-7fb9-44f7-b8cb-49cfb980584c",
+      "name": "Get Commitments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "commitments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "user_id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "4f6960f7-9c8a-48eb-bbbd-edbfae520faa",
+      "name": "Build Briefing Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const req = $('Start').first().json;\nconst rec = $('Recall Memories').first().json;\nconst results = rec.results || [];\nconst mems = results.slice(0, 40).map(m => '- [' + (m.mentioned_at || m.occurred_start || 'undated') + '] ' + m.text).join('\\n') || '(none)';\nconst rows = $input.all().map(i => i.json).filter(r => r.commitment_key).map(r => ({ ...r, status: (['New', 'Pending', 'In progress', 'Unconfirmed'].includes(r.status) && (r.due_date || '').length === 10 && r.due_date < req.today) ? 'Overdue' : r.status }));\nconst open = rows.filter(r => !['Completed', 'Cancelled'].includes(r.status));\nconst fmt = r => '- ' + r.description + ' | owner=' + (r.owner || 'unknown') + ' | due=' + (r.due_date || 'none') + ' | status=' + r.status + ' | from ' + r.source_meeting;\nconst system = 'You prepare concise pre-meeting briefings from stored memory only. Never invent facts. If memory has nothing relevant, say so plainly. Flag overdue commitments (compare due date to TODAY), contradictions, and items with uncertain owners. Output ONLY one JSON object.';\nconst prompt = 'TODAY: ' + req.today + '\\nUPCOMING MEETING: ' + (req.meeting_title || 'not given') + ' on ' + (req.meeting_date || 'date not given') + '\\nPARTICIPANTS: ' + ((req.participants || []).join(', ') || 'not given') + '\\n\\nOPEN COMMITMENTS:\\n' + (open.map(fmt).join('\\n') || '(none)') + '\\n\\nRELEVANT MEMORIES:\\n' + mems + '\\n\\nReturn JSON: {\"summary\":str,\"previous_context\":[str],\"open_commitments\":[str],\"overdue_commitments\":[str],\"unresolved_issues\":[str],\"topics_to_raise\":[str],\"risks_or_contradictions\":[str],\"suggested_questions\":[str],\"warnings\":[str]}';\nreturn [{ json: { prompt, system, memory_count: results.length, open_commitments_raw: open } }];"
+      }
+    },
+    {
+      "id": "8964f004-6a95-439d-80e7-ef9afe337575",
+      "name": "Write Briefing",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        300,
+        450
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "={{ $json.system }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f37ad09a-26c7-4992-87dd-d7d64f2e98a6",
+      "name": "Groq Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        100,
+        450
+      ],
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "pXkXytqdzWgHVsXi",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "id": "7420ae45-a72c-4159-bda7-9106054c3f47",
+      "name": "Format Briefing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        450
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const req = $('Start').first().json;\nconst ctx = $('Build Briefing Prompt').first().json;\nconst raw = String($input.first().json.text || '{}').replace(/^\\s*```(json)?/i, '').replace(/```\\s*$/, '');\nlet b; const warnings = [];\ntry { b = JSON.parse(raw); } catch (e) { b = {}; warnings.push('The model returned unparseable output; briefing may be incomplete.'); }\nconst arr = v => Array.isArray(v) ? v : [];\nconst briefing = { summary: b.summary || (ctx.memory_count === 0 ? 'No earlier memory found for these participants.' : ''), previous_context: arr(b.previous_context), open_commitments: arr(b.open_commitments), overdue_commitments: arr(b.overdue_commitments), unresolved_issues: arr(b.unresolved_issues), topics_to_raise: arr(b.topics_to_raise), risks_or_contradictions: arr(b.risks_or_contradictions), suggested_questions: arr(b.suggested_questions) };\nreturn [{ json: { success: true, request_type: 'prepare_meeting', response: briefing.summary, briefing, commitments: ctx.open_commitments_raw, memories_used: { count: ctx.memory_count }, warnings: warnings.concat(arr(b.warnings)) } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Build Recall Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Recall Query": {
+      "main": [
+        [
+          {
+            "node": "Recall Memories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recall Memories": {
+      "main": [
+        [
+          {
+            "node": "Get Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Commitments": {
+      "main": [
+        [
+          {
+            "node": "Build Briefing Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Briefing Prompt": {
+      "main": [
+        [
+          {
+            "node": "Write Briefing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Briefing": {
+      "main": [
+        [
+          {
+            "node": "Format Briefing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write Briefing",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodeGroups": [
+    {
+      "id": "ea9a837b-8a91-4be4-a97f-aba079f869b7",
+      "name": "Recall context",
+      "nodeIds": [
+        "71e207c1-124d-410a-b2ae-f626f43621fa",
+        "1ece19a3-5fc0-4ef8-b02a-b6b44bb80045",
+        "dc29737c-7fb9-44f7-b8cb-49cfb980584c"
+      ],
+      "description": "Pulls earlier memories about the participants and the open commitments."
+    },
+    {
+      "id": "01d1698e-1406-4ddb-b489-b15276719209",
+      "name": "Write briefing",
+      "nodeIds": [
+        "4f6960f7-9c8a-48eb-bbbd-edbfae520faa",
+        "8964f004-6a95-439d-80e7-ef9afe337575",
+        "f37ad09a-26c7-4992-87dd-d7d64f2e98a6",
+        "7420ae45-a72c-4159-bda7-9106054c3f47"
+      ],
+      "description": "One AI call turns the recalled context into a structured pre-meeting briefing."
+    }
+  ]
+}
