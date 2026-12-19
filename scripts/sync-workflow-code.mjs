@@ -133,6 +133,46 @@ commitment.connections['If Update Request'] = { main: [[{ node: 'Update Commitme
 commitment.connections['Update Commitment'] = { main: [[{ node: 'Build Update Response', type: 'main', index: 0 }]] };
 commitment.connections['Build Update Response'] = { main: [] };
 
+const childWorkflows = [
+  'ai-meeting-agent_workflows_02-ingest-meeting.json',
+  'ai-meeting-agent_workflows_03-preparation-briefing.json',
+  'ai-meeting-agent_workflows_04-question-answering.json',
+  commitmentName,
+];
+const identityCode = await readFile(resolve(root, 'workflow-code/normalize-team-identity.js'), 'utf8');
+for (const workflowName of childWorkflows) {
+  const workflow = workflows.get(workflowName);
+  let normalize = workflow.nodes.find((node) => node.name === 'Normalize Request');
+  if (!normalize) {
+    const first = workflow.connections.Start.main[0][0];
+    const firstNode = workflow.nodes.find((node) => node.name === first.node);
+    normalize = {
+      parameters: { jsCode: identityCode },
+      id: randomUUID(),
+      name: 'Normalize Request',
+      type: 'n8n-nodes-base.code',
+      typeVersion: 2,
+      position: [firstNode.position[0] - 180, firstNode.position[1]],
+    };
+    workflow.nodes.push(normalize);
+    workflow.connections.Start = { main: [[{ node: 'Normalize Request', type: 'main', index: 0 }]] };
+    workflow.connections['Normalize Request'] = { main: [[{ node: first.node, type: 'main', index: 0 }]] };
+  }
+  normalize.parameters.jsCode = identityCode;
+  for (const node of workflow.nodes) {
+    if (typeof node.parameters?.jsCode === 'string') node.parameters.jsCode = node.parameters.jsCode.replaceAll("$('Start')", "$('Normalize Request')");
+    if (node.parameters) {
+      const replaceStartRefs = (value) => {
+        if (typeof value === 'string') return value.replaceAll('$(\"Start\")', '$(\"Normalize Request\")').replaceAll("$('Start')", "$('Normalize Request')");
+        if (Array.isArray(value)) return value.map(replaceStartRefs);
+        if (value && typeof value === 'object') for (const key of Object.keys(value)) value[key] = replaceStartRefs(value[key]);
+        return value;
+      };
+      node.parameters = replaceStartRefs(node.parameters);
+    }
+  }
+}
+
 for (const [workflowName, workflow] of workflows) {
   await writeFile(resolve(root, workflowName), `${JSON.stringify(workflow, null, 2)}\n`, 'utf8');
 }

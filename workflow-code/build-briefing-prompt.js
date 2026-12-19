@@ -1,4 +1,4 @@
-const req = $('Start').first().json;
+const req = $('Normalize Request').first().json;
 const recalls = $('Recall Memories').first().json.results || [];
 const memories = recalls.slice(0, 30).map((memory) => {
   const date = memory.mentioned_at || memory.occurred_start || 'undated';

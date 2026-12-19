@@ -1,35 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
-
-const root = new URL('../', import.meta.url);
-const read = (path) => readFile(new URL(path, root), 'utf8');
-const parseWorkflow = async (path) => JSON.parse(await read(path));
-const plain = (value) => JSON.parse(JSON.stringify(value));
-
-async function runSource(path, { input = [], refs = {}, code } = {}) {
-  const js = code ?? await read(path);
-  const inputItems = input.map((json) => ({ json }));
-  const context = {
-    $input: {
-      first: () => inputItems[0] || { json: {} },
-      all: () => inputItems,
-    },
-    $: (name) => {
-      const value = refs[name];
-      if (Array.isArray(value)) {
-        const items = value.map((json) => ({ json }));
-        return { first: () => items[0] || { json: {} }, all: () => items };
-      }
-      const item = { json: value || {} };
-      return { first: () => item, all: () => [item] };
-    },
-  };
-  const execute = runInNewContext(`(function($input, $) {\n${js}\n})`, context);
-  const result = execute(context.$input, context.$);
-  return plain(result);
-}
+import { parseWorkflow, read, runSource } from './helpers/workflow-runtime.mjs';
 
 const baseCommitments = [
   { user_id: 'chaitanya-test', commitment_key: 'C-1', description: 'Send budget', owner: 'Rahul', recipient: 'Priya', source_meeting: 'Atlas kickoff', created_date: '2026-12-10', due_date: '2026-12-15', status: 'New', evidence: 'Will send budget.', last_updated: '2026-12-10' },
@@ -73,6 +44,15 @@ test('webhook validation bounds participant input and checks real calendar dates
   assert.equal(item.json.participants[0], 'Rahul');
 });
 
+test('internal subworkflow identity cannot be changed by a direct caller', async () => {
+  const caller = { user_id: 'other-user', bank_id: 'dh-customer-test-user', today: '1900-01-01', request_type: 'list_commitments' };
+  const [normalized] = await runSource('workflow-code/normalize-team-identity.js', { input: [caller] });
+  assert.equal(normalized.json.user_id, 'chaitanya-test');
+  assert.equal(normalized.json.bank_id, 'meeting-agent-test');
+  assert.notEqual(normalized.json.today, '1900-01-01');
+  assert.equal(normalized.json.request_type, 'list_commitments');
+});
+
 const extraction = {
   meeting: { title: 'Atlas review', date: '2026-12-10', participants: [{ name: 'Rahul', role: 'Engineer' }, { name: 'Priya', role: null }] },
   topics: ['API rollout'],
@@ -99,7 +79,7 @@ async function runExtraction(overrides = {}, existing = []) {
   const modelOutput = JSON.stringify({ ...extraction, ...overrides });
   const [result] = await runSource('workflow-code/process-extraction.js', {
     input: [{ text: modelOutput }],
-    refs: { Start: request, 'Get Commitments': existing },
+    refs: { 'Normalize Request': request, 'Get Commitments': existing },
   });
   return result.json;
 }
@@ -146,7 +126,7 @@ test('meeting extraction rejects invalid dates and unsupported completion claims
 test('invalid model JSON returns a handled error before memory or commitment writes', async () => {
   const [result] = await runSource('workflow-code/process-extraction.js', {
     input: [{ text: 'this is not json' }],
-    refs: { Start: { today: '2026-12-19' }, 'Get Commitments': [] },
+    refs: { 'Normalize Request': { today: '2026-12-19' }, 'Get Commitments': [] },
   });
   assert.equal(result.json.success, false);
   assert.match(result.json.error, /invalid/);
@@ -159,7 +139,7 @@ test('invalid model JSON returns a handled error before memory or commitment wri
 test('commitment listing computes overdue status and filters owner, due date, and meeting', async () => {
   const [result] = await runSource('workflow-code/evaluate-commitments.js', {
     input: baseCommitments,
-    refs: { Start: { today: '2026-12-19', person: 'rahul', status_filter: 'open', from_date: '2026-12-01', to_date: '2026-12-20', meeting: 'atlas' } },
+    refs: { 'Normalize Request': { today: '2026-12-19', person: 'rahul', status_filter: 'open', from_date: '2026-12-01', to_date: '2026-12-20', meeting: 'atlas' } },
   });
   assert.equal(result.json.request_type, 'list_commitments');
   assert.equal(result.json.commitments.length, 1);
@@ -169,7 +149,7 @@ test('commitment listing computes overdue status and filters owner, due date, an
 });
 
 test('commitment update enforces user-scoped lookup and saves completion details', async () => {
-  const refs = { Start: { request_type: 'update_commitment', today: '2026-12-19', user_id: 'chaitanya-test', commitment_id: 'C-1', status: 'Completed', completion_notes: 'Budget delivered and approved.' } };
+  const refs = { 'Normalize Request': { request_type: 'update_commitment', today: '2026-12-19', user_id: 'chaitanya-test', commitment_id: 'C-1', status: 'Completed', completion_notes: 'Budget delivered and approved.' } };
   const [result] = await runSource('workflow-code/evaluate-commitments.js', { input: baseCommitments, refs });
   assert.equal(result.json.action, 'update');
   assert.equal(result.json.update.commitment_key, 'C-1');
@@ -177,7 +157,7 @@ test('commitment update enforces user-scoped lookup and saves completion details
   assert.equal(result.json.update.completion_date, '2026-12-19');
   assert.equal(result.json.update.completion_notes, 'Budget delivered and approved.');
 
-  refs.Start.commitment_id = 'somebody-elses-key';
+  refs['Normalize Request'].commitment_id = 'somebody-elses-key';
   const [notFound] = await runSource('workflow-code/evaluate-commitments.js', { input: baseCommitments, refs });
   assert.equal(notFound.json.action, 'update_error');
   assert.equal(notFound.json.success, false);
@@ -199,7 +179,7 @@ test('briefing uses actual memories and includes overdue commitment context', as
   const request = { today: '2026-12-19', meeting_title: 'API review', meeting_date: '2026-12-22', participants: ['Rahul'] };
   const [built] = await runSource('workflow-code/build-briefing-prompt.js', {
     input: [baseCommitments[0]],
-    refs: { Start: request, 'Recall Memories': { results: [{ mentioned_at: '2026-12-10', document_id: 'atlas-doc', text: 'The team selected the current API endpoint.' }] } },
+    refs: { 'Normalize Request': request, 'Recall Memories': { results: [{ mentioned_at: '2026-12-10', document_id: 'atlas-doc', text: 'The team selected the current API endpoint.' }] } },
   });
   assert.match(built.json.prompt, /selected the current API endpoint/);
   assert.match(built.json.prompt, /Overdue/);
@@ -207,7 +187,7 @@ test('briefing uses actual memories and includes overdue commitment context', as
 
   const [formatted] = await runSource('workflow-code/format-briefing.js', {
     input: [{ text: JSON.stringify({ summary: 'Review the endpoint choice.', previous_decisions: ['Keep the current endpoint.'], suggested_agenda: ['Confirm rollout date.'] }) }],
-    refs: { Start: request, 'Build Briefing Prompt': { memory_count: 1, open_commitments_raw: built.json.open_commitments_raw } },
+    refs: { 'Normalize Request': request, 'Build Briefing Prompt': { memory_count: 1, open_commitments_raw: built.json.open_commitments_raw } },
   });
   assert.equal(formatted.json.success, true);
   assert.deepEqual(formatted.json.briefing.previous_decisions, ['Keep the current endpoint.']);
@@ -247,8 +227,16 @@ test('updated workflow exports keep the specified IDs and require authenticated 
   assert.ok(!workflows.get(files[4][0]).nodes.some((node) => /delete/i.test(node.name)));
   for (const [path] of files.slice(1)) {
     const workflow = workflows.get(path);
+    const normalize = workflow.nodes.find((node) => node.name === 'Normalize Request');
+    assert.ok(normalize, `${path} pins team identity inside the child workflow`);
+    assert.equal(workflow.connections.Start.main[0][0].node, 'Normalize Request');
+    assert.match(normalize.parameters.jsCode, /user_id: 'chaitanya-test'/);
+    assert.match(normalize.parameters.jsCode, /bank_id: 'meeting-agent-test'/);
     const readNode = workflow.nodes.find((node) => node.name === 'Get Commitments');
     assert.ok(readNode.parameters.filters.conditions.some((condition) => condition.keyName === 'user_id'));
+    for (const node of workflow.nodes) {
+      if (typeof node.parameters?.jsCode === 'string') assert.doesNotMatch(node.parameters.jsCode, /\$\(['"]Start['"]\)/, `${path}/${node.name} uses normalized request`);
+    }
   }
   for (const [path] of files) {
     const workflow = workflows.get(path);

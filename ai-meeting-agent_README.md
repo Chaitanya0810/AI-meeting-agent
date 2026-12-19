@@ -15,7 +15,7 @@ This repository is a set of n8n workflow exports and data-table fixtures for a s
 | `ai-meeting-agent_data-table_commitments.rows.json` / `.csv` | Two existing sample rows; do not reimport into a table that already contains them |
 | `workflow-code/` | Source files synchronized into the relevant n8n Code nodes |
 | `scripts/sync-workflow-code.mjs` | Regenerates workflow exports from the source Code node files and updates the sample fixtures |
-| `test/workflow.test.mjs` | Dependency-free mocked contract tests |
+| `test/` | Dependency-free mocked contract and service-boundary tests |
 | `docs/OPEN_SOURCE_AND_DEPLOYMENT.md` | Open-source evaluation, access limits and launch checklist |
 
 The five local workflow IDs match those supplied in the completion prompt:
@@ -32,7 +32,7 @@ The Form Interface ID `qCYpHg1qE1VqKzVo` was supplied by the user, but its expor
 
 ```sh
 node scripts/sync-workflow-code.mjs
-node --test test/workflow.test.mjs
+node --test
 ```
 
 Tests use mocked n8n inputs. They do not call live Groq, Hindsight, n8n, Docling, or WhisperX.
@@ -41,6 +41,7 @@ Tests use mocked n8n inputs. They do not call live Groq, Hindsight, n8n, Docling
 
 - The Webhook API export uses n8n's Basic Auth mode. Select a dedicated Basic Auth credential in n8n before activation; the export contains no secret.
 - The validator ignores caller-supplied `user_id` and `bank_id` and pins requests to `chaitanya-test` and the existing `meeting-agent-test` bank.
+- Each callable child workflow normalizes identity again, so direct workflow invocation cannot select another user or Hindsight bank.
 - This intentionally defines one team boundary. Anyone with the shared API credential belongs to that team and shares its meeting memory. It is not per-person multi-tenant authentication.
 - Commitment reads and updates are scoped by both the fixed team ID and commitment key. Protected Hindsight banks are never selected or modified.
 - The Form Interface workflow is missing from this checkout, so its unauthenticated Form Trigger cannot be fixed or verified here.
@@ -51,10 +52,9 @@ The `commitments` schema adds `completion_date` and `completion_notes` so that a
 
 ## Live setup still required
 
-1. Export the current Form Interface workflow and review its authentication and TXT/PDF file handling.
+1. Supply the Form Interface export (`qCYpHg1qE1VqKzVo`) or authorized n8n access; the export could not be recovered from repository history, local files, or workflow backups.
 2. Apply the workflow changes to the existing IDs, preserving the selected Groq and Hindsight credentials and sub-workflow links.
-3. Select the n8n Basic Auth credential on the Webhook API and require authentication on the Form Trigger before exposing it.
-4. Add the two completion columns to the existing table, then run real n8n, Groq and Hindsight integration tests.
-5. Keep workflows unpublished until authentication, the Form Interface and live integration checks are complete.
+3. Add the two completion columns to the existing table, then configure credentials and Form authentication as documented in `docs/OPEN_SOURCE_AND_DEPLOYMENT.md`.
+4. Run the mocked suite and then the staged end-to-end checks; keep workflows unpublished and inactive until the owner chooses to launch.
 
 Docling and WhisperX were evaluated but not installed: there is no existing document/audio worker host or local service in this repo. See [the deployment evaluation](docs/OPEN_SOURCE_AND_DEPLOYMENT.md).

@@ -1,4 +1,4 @@
-const req = $('Start').first().json;
+const req = $('Normalize Request').first().json;
 const warnings = [];
 let extracted;
 try {

@@ -1,4 +1,4 @@
-const req = $('Start').first().json;
+const req = $('Normalize Request').first().json;
 const memoryRows = $('Recall Memories').first().json.results || [];
 const memorySources = memoryRows.slice(0, 40).map((memory, index) => {
   const tag = `M${index + 1}`;

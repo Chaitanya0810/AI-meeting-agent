@@ -1,4 +1,4 @@
-const req = $('Start').first().json;
+const req = $('Normalize Request').first().json;
 const context = $('Build Briefing Prompt').first().json;
 const raw = String($input.first().json.text || '{}').replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
 let result;

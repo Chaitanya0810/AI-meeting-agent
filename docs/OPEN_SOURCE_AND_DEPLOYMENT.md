@@ -22,28 +22,75 @@ Checked on 2026-12-19. No new service or model package was installed.
 
 ## Identity and memory boundary
 
-The exported API webhook is configured for n8n Basic Auth, and request-body `user_id` and `bank_id` values are ignored. The supplied IDs bind this deployment to the existing `chaitanya-test` team and `meeting-agent-test` bank, preserving that test data. Commitment reads and updates always match both the fixed team ID and commitment key. Team members using the same API credential share this team's memory.
+The exported API webhook is configured for n8n Basic Auth, and request-body `user_id` and `bank_id` values are ignored. Each child workflow also overwrites those fields with the fixed `chaitanya-test` team and `meeting-agent-test` bank. Commitment reads and updates match both the fixed team ID and commitment key. Team members using the same API credential share this team's memory. This avoids user-selected bank access, but it is a single-team boundary, not per-person identity.
 
-This is a **single-team boundary**, not multi-tenant per-user identity. Do not issue the shared Basic Auth credential to unrelated users. The Form Interface workflow is absent from this checkout, so its `Form Trigger` remains unverified and may still allow unauthenticated access. Its native authentication must be set before that form is exposed.
+The Form Interface workflow is absent from this checkout, so its `Form Trigger` and call path remain unverified. The local API protects its webhook with Basic Auth. A Form workflow that calls child workflows directly does not pass through that webhook's authentication, so the Form Trigger itself must require authentication before exposure. An unauthenticated form could still read/write the fixed team's data even though it cannot choose a different user's or bank's data. Do not treat the user-entered identity field as authentication.
+
+## Safe Data Table migration
+
+The updated schema adds two string columns to the existing `commitments` table:
+
+- `completion_date`
+- `completion_notes`
+
+Use n8n's Data Tables UI to open the existing `commitments` table and add these columns as string fields. Adding columns preserves the existing records; leave the table and current rows in place. Existing records can have blank values in the new fields. Before applying the workflows, verify that the existing row count and commitment keys are unchanged and both columns appear. Do not delete/recreate the table, re-import `ai-meeting-agent_data-table_commitments.rows.csv` / `.json`, or run a destructive migration. No live migration was run in this task.
+
+## Credential and authentication configuration
+
+Keep secrets in n8n Credentials; the exports intentionally do not contain credentials.
+
+1. On **Webhook API**, create/select a dedicated **HTTP Basic Auth** credential and assign it to the Webhook node. Use HTTPS and share that credential only with the intended team. Never commit the secret or paste it into chat.
+2. On **Form Interface**, set the Form Trigger's Auth to **Basic Auth** and select a separate credential before exposing the form. This gives a shared team gate, not a unique identity for each submitter. If using n8n User Auth instead, verify the installed Form Trigger version and use it only when the authenticated n8n account is reliably mapped to a backend identity. The current backend intentionally pins all activity to one team.
+3. If the Form workflow calls the Webhook API, configure its HTTP Request node with the API Basic Auth credential in n8n Credentials. If it calls child workflows internally, retain Form Trigger authentication; internal calls do not use the API webhook's Basic Auth gate.
+4. Preserve and select the existing Groq and Hindsight credentials on their current nodes when importing/updating. Do not replace credentials with values in node parameters.
+
+The Form Trigger supports Basic Auth and, in supported versions, n8n User Auth; verify your instance's node version and settings against the [n8n Form Trigger documentation](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.formtrigger/). The API webhook's Basic Auth setting is documented in the [n8n Webhook documentation](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/).
 
 ## Cloud access and remaining deployment work
 
-There is no n8n integration or live workflow export in this session. The local checkout has five workflow JSON files; it does not have the sixth `Meeting Agent - Form Interface` export. Local workflow IDs were aligned to the five IDs supplied in the project prompt, but no live workflow was read, saved, activated or tested.
+There is no n8n integration or live workflow export in this session. The local checkout has five workflow JSON files; it does not have the sixth `Meeting Agent - Form Interface` export. The export was not found in git history, unreachable git objects, local project files, or available workflow backup files. The Form export or authorized n8n Cloud access is required to finish verifying that flow. Local workflow IDs were aligned to the five IDs supplied in the project prompt, but no live workflow was read, saved, activated or tested.
 
-Before production use:
+### Exact activation order (instructions only; no activation was performed)
 
-1. Export the current Form Interface workflow and add it to this repository. Verify its authentication, file upload limits, and how it invokes the authenticated webhook.
-2. In the live Webhook API, select a dedicated n8n Basic Auth credential before activation. Keep the credential secret in n8n; never add it to this repository.
-3. Add the `completion_date` and `completion_notes` string columns to the existing `commitments` table. Preserve all current rows.
-4. Check that the five updated workflow exports are applied to their existing IDs, child workflow references resolve to those IDs, and required Groq/Hindsight credentials remain selected.
-5. Test the live API against the existing Hindsight bank and table. Do not publish/activate until the Form Trigger and webhook authentication are confirmed.
+After export review, schema migration, credentials, and staging checks are complete, activate in this order so subworkflows are available first:
+
+1. **02 Ingest Meeting** (`pwPOeYatHX71JAOh`)
+2. **03 Preparation Briefing** (`apKufbJFoO3fHAva`)
+3. **04 Question Answering** (`NW0j3TGFqiCB7VWo`)
+4. **05 Commitment Tracking** (`8mAULJ5uzfoWD8Vr`)
+5. **01 Webhook API** (`fPTzNoFmRtMbZEPf`)
+6. **06 Form Interface** (`qCYpHg1qE1VqKzVo`) last, after its authentication and route are confirmed.
+
+This is a deployment instruction only. No workflows were published or activated.
+
+## End-to-end verification
+
+Run all local mocked tests with `node --test`. They simulate service boundaries; no Groq, Hindsight, n8n Cloud, or live Data Table request is made. For a staging environment after importing (do not use production endpoints during this check):
+
+1. Submit invalid and valid requests to the authenticated API. Confirm missing/wrong credentials receive 401 and malformed payloads receive 400/422.
+2. Call each route: ingest one meeting, list commitments, update a commitment, ask about a historical decision, and prepare an upcoming meeting. Confirm the API returns useful outputs and failures are handled.
+3. Ingest the same meeting twice. Confirm one Hindsight document for the deterministic document ID and one matching commitment row, with no duplicate keys.
+4. Verify Hindsight retain and recall use `meeting-agent-test`; try forged `user_id` and `bank_id` values and confirm they are ignored. Verify Data Table reads/updates are scoped by `user_id` and commitment key.
+5. Complete a commitment with notes; verify both completion columns persist. Confirm an unknown key is not changed.
+6. Submit through the authenticated Form. Confirm an unauthenticated browser cannot submit and that the form does not expose API credentials in client-side fields or responses.
+7. Only after the above pass, repeat the smoke tests on production with the owner's approval.
+
+## Production launch checklist
+
+- [ ] Recover/review Form Interface export; confirm Form Trigger authentication, file type/size limits, and API vs direct child-workflow routing.
+- [ ] Add both string columns to the existing Data Table and verify existing row count/keys remain intact.
+- [ ] Update the five workflows in place using the supplied IDs; verify no duplicate nodes and preserve Groq/Hindsight credential selections.
+- [ ] Configure separate Form and Webhook Basic Auth credentials in n8n; confirm HTTPS and appropriate secret access.
+- [ ] Run `node --test` and complete the staging end-to-end checks above.
+- [ ] Verify the fixed team/bank boundary and shared-team access model are acceptable to the data owner.
+- [ ] Obtain explicit launch approval before activation/public exposure; activate in the order listed above.
 
 ## Automated checks
 
-Run the dependency-free mocked workflow tests with:
+Run all dependency-free mocked workflow and integration-contract tests with:
 
 ```sh
-node --test test/workflow.test.mjs
+node --test
 ```
 
-The suite checks request identity pinning, validation, idempotent document IDs, extraction and completion validation, source-grounded Q&A formatting, commitment filtering and updates, and export wiring. It does not call Groq, Hindsight, n8n Cloud, Docling or WhisperX.
+The suite checks request identity pinning, validation, idempotent document IDs, extraction and completion validation, source-grounded Q&A, commitment filtering and updates, workflow invocation contracts, and mocked Groq/Hindsight/Data Table journeys. It does not call Groq, Hindsight, n8n Cloud, Docling or WhisperX.

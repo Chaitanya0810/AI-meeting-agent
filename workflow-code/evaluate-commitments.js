@@ -1,4 +1,4 @@
-const req = $('Start').first().json;
+const req = $('Normalize Request').first().json;
 const today = req.today;
 const OPEN = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];
 const isDate = (value) => {

@@ -81,7 +81,7 @@
             {
               "keyName": "user_id",
               "condition": "eq",
-              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+              "keyValue": "={{ $(\"Normalize Request\").first().json.user_id }}"
             }
           ]
         },
@@ -100,7 +100,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const req = $('Start').first().json;\nconst memoryRows = $('Recall Memories').first().json.results || [];\nconst memorySources = memoryRows.slice(0, 40).map((memory, index) => {\n  const tag = `M${index + 1}`;\n  const date = memory.mentioned_at || memory.occurred_start || 'undated';\n  const documentId = memory.document_id || memory.id || null;\n  return { tag, date, source: documentId || date, text: memory.text || '' };\n});\nconst mems = memorySources.map((source) => `[${source.tag}] (${source.date}) ${source.text}`).join('\\n') || '(none)';\nconst OPEN = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];\nconst isDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;\n};\nconst rows = $input.all().map((item) => item.json).filter((row) => row.commitment_key).map((row) => ({ ...row, status: OPEN.includes(row.status) && isDate(row.due_date) && row.due_date < req.today ? 'Overdue' : row.status }));\nconst commitmentSources = rows.map((row) => ({ tag: `C-${row.commitment_key}`, source: row.source_meeting, date: row.created_date }));\nconst commitmentText = rows.map((row) => `[C-${row.commitment_key}] ${row.description} | owner=${row.owner || 'unknown'} | due=${row.due_date || 'none'} | status=${row.status} | source=${row.source_meeting || 'unknown'} | evidence=${row.evidence || 'none'}`).join('\\n') || '(none)';\nconst system = 'Answer only from the provided meeting memories and tracked commitments. Never invent or infer unsupported facts. If the evidence is insufficient, say you do not have that information. Cite each factual answer using the exact [M#] memory or [C-commitment-key] commitment tag. If sources conflict, explain the difference and cite both. Return only a JSON object.';\nconst prompt = `TODAY: ${req.today}\\nQUESTION: ${req.question}\\n\\nMEMORIES:\\n${mems}\\n\\nTRACKED COMMITMENTS:\\n${commitmentText}\\n\\nReturn JSON: {\"answer\":string,\"answerable\":boolean,\"sources\":[string],\"warnings\":[string]}. Each sources entry must be an exact tag shown above (for example M1 or C-C-3hksz3). If unsupported, answerable=false and sources=[].`;\nreturn [{ json: { prompt, system, memory_count: memoryRows.length, commitments_raw: rows, allowed_sources: memorySources.concat(commitmentSources) } }];\n"
+        "jsCode": "const req = $('Normalize Request').first().json;\nconst memoryRows = $('Recall Memories').first().json.results || [];\nconst memorySources = memoryRows.slice(0, 40).map((memory, index) => {\n  const tag = `M${index + 1}`;\n  const date = memory.mentioned_at || memory.occurred_start || 'undated';\n  const documentId = memory.document_id || memory.id || null;\n  return { tag, date, source: documentId || date, text: memory.text || '' };\n});\nconst mems = memorySources.map((source) => `[${source.tag}] (${source.date}) ${source.text}`).join('\\n') || '(none)';\nconst OPEN = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];\nconst isDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;\n};\nconst rows = $input.all().map((item) => item.json).filter((row) => row.commitment_key).map((row) => ({ ...row, status: OPEN.includes(row.status) && isDate(row.due_date) && row.due_date < req.today ? 'Overdue' : row.status }));\nconst commitmentSources = rows.map((row) => ({ tag: `C-${row.commitment_key}`, source: row.source_meeting, date: row.created_date }));\nconst commitmentText = rows.map((row) => `[C-${row.commitment_key}] ${row.description} | owner=${row.owner || 'unknown'} | due=${row.due_date || 'none'} | status=${row.status} | source=${row.source_meeting || 'unknown'} | evidence=${row.evidence || 'none'}`).join('\\n') || '(none)';\nconst system = 'Answer only from the provided meeting memories and tracked commitments. Never invent or infer unsupported facts. If the evidence is insufficient, say you do not have that information. Cite each factual answer using the exact [M#] memory or [C-commitment-key] commitment tag. If sources conflict, explain the difference and cite both. Return only a JSON object.';\nconst prompt = `TODAY: ${req.today}\\nQUESTION: ${req.question}\\n\\nMEMORIES:\\n${mems}\\n\\nTRACKED COMMITMENTS:\\n${commitmentText}\\n\\nReturn JSON: {\"answer\":string,\"answerable\":boolean,\"sources\":[string],\"warnings\":[string]}. Each sources entry must be an exact tag shown above (for example M1 or C-C-3hksz3). If unsupported, answerable=false and sources=[].`;\nreturn [{ json: { prompt, system, memory_count: memoryRows.length, commitments_raw: rows, allowed_sources: memorySources.concat(commitmentSources) } }];\n"
       }
     },
     {
@@ -160,6 +160,19 @@
         "mode": "runOnceForAllItems",
         "jsCode": "const ctx = $('Build Answer Prompt').first().json;\nconst raw = String($input.first().json.text || '{}').replace(/^\\s*```(json)?/i, '').replace(/```\\s*$/, '').trim();\nconst warnings = [];\nlet answer;\ntry {\n  answer = JSON.parse(raw);\n} catch {\n  answer = {};\n  warnings.push('The model returned an invalid answer format.');\n}\nconst allowed = new Map((ctx.allowed_sources || []).map((source) => [source.tag, source]));\nconst cited = Array.isArray(answer.sources) ? [...new Set(answer.sources.map((source) => String(source).replace(/^\\[|\\]$/g, '').trim()).filter((source) => allowed.has(source)))] : [];\nconst answerable = answer.answerable === true && cited.length > 0 && typeof answer.answer === 'string' && Boolean(answer.answer.trim());\nif (answer.sources?.length && cited.length !== answer.sources.length) warnings.push('Unsupported source labels were removed from the answer.');\nconst response = answerable ? answer.answer.trim() : 'I do not have enough sourced meeting information to answer that.';\nconst sources = cited.map((tag) => ({ tag, source: allowed.get(tag).source, date: allowed.get(tag).date || null }));\nreturn [{ json: {\n  success: true,\n  request_type: 'ask_question',\n  response,\n  answerable,\n  sources,\n  commitments: ctx.commitments_raw,\n  memories_used: { count: ctx.memory_count },\n  warnings: warnings.concat(Array.isArray(answer.warnings) ? answer.warnings.filter((warning) => typeof warning === 'string').slice(0, 10) : []),\n} }];\n"
       }
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $input.first().json || {};\nconst parts = new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',\n}).formatToParts(new Date()).filter((part) => part.type !== 'literal').map((part) => part.value);\nreturn [{ json: {\n  ...request,\n  // Sub-workflows may be called by a Form Trigger instead of the API router.\n  // Keep the deployment single-team even when a caller includes forged IDs.\n  user_id: 'chaitanya-test',\n  bank_id: 'meeting-agent-test',\n  today: parts.join('-'),\n} }];\n"
+      },
+      "id": "44a88a6d-940f-41eb-b716-d70035339117",
+      "name": "Normalize Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        120,
+        300
+      ]
     }
   ],
   "connections": {
@@ -167,7 +180,7 @@
       "main": [
         [
           {
-            "node": "Build Recall Query",
+            "node": "Normalize Request",
             "type": "main",
             "index": 0
           }
@@ -235,6 +248,17 @@
           {
             "node": "Answer Question",
             "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Request": {
+      "main": [
+        [
+          {
+            "node": "Build Recall Query",
+            "type": "main",
             "index": 0
           }
         ]

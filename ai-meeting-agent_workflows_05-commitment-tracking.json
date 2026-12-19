@@ -38,7 +38,7 @@
             {
               "keyName": "user_id",
               "condition": "eq",
-              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+              "keyValue": "={{ $(\"Normalize Request\").first().json.user_id }}"
             }
           ]
         },
@@ -57,7 +57,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const req = $('Start').first().json;\nconst today = req.today;\nconst OPEN = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];\nconst isDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;\n};\nconst statusName = (value) => {\n  const key = String(value || '').trim().toLowerCase();\n  const names = { 'in progress': 'In progress', blocked: 'Blocked', completed: 'Completed', cancelled: 'Cancelled', new: 'New', pending: 'Pending', unconfirmed: 'Unconfirmed' };\n  return names[key] || 'Unconfirmed';\n};\nconst sourceRows = $input.all().map((item) => item.json).filter((row) => row.commitment_key);\nif (req.request_type === 'update_commitment') {\n  const previous = sourceRows.find((row) => row.commitment_key === req.commitment_id);\n  if (!previous) return [{ json: { success: false, action: 'update_error', error: 'That commitment was not found in this workspace.' } }];\n  const allowed = ['New', 'Pending', 'In progress', 'Blocked', 'Completed', 'Cancelled', 'Unconfirmed'];\n  if (!allowed.includes(req.status)) return [{ json: { success: false, action: 'update_error', error: 'Unsupported commitment status.' } }];\n  const completionNotes = String(req.completion_notes || '').trim().slice(0, 500);\n  if (req.status === 'Completed' && !completionNotes) return [{ json: { success: false, action: 'update_error', error: 'Add completion notes before marking this commitment Completed.' } }];\n  return [{ json: {\n    action: 'update',\n    update: {\n      user_id: req.user_id,\n      commitment_key: previous.commitment_key,\n      status: req.status,\n      completion_date: req.status === 'Completed' ? today : '',\n      completion_notes: req.status === 'Completed' ? completionNotes : '',\n      last_updated: today,\n    },\n  } }];\n}\nconst effectiveStatus = (row) => OPEN.includes(statusName(row.status)) && isDate(row.due_date) && isDate(today) && row.due_date < today ? 'Overdue' : statusName(row.status);\nlet list = sourceRows.map((row) => ({\n  commitment_id: row.commitment_key,\n  description: row.description,\n  owner: row.owner || null,\n  assigned_person: row.owner || null,\n  recipient: row.recipient || null,\n  source_meeting: row.source_meeting || null,\n  created_date: row.created_date || null,\n  due_date: isDate(row.due_date) ? row.due_date : null,\n  status: effectiveStatus(row),\n  supporting_evidence: row.evidence || null,\n  completion_date: row.completion_date || null,\n  completion_notes: row.completion_notes || null,\n  last_updated: row.last_updated || null,\n}));\nconst person = String(req.person || '').trim().toLocaleLowerCase();\nif (person) list = list.filter((item) => `${item.owner || ''} ${item.recipient || ''} ${item.description || ''}`.toLocaleLowerCase().includes(person));\nconst status = String(req.status_filter || '').trim().toLowerCase();\nif (status === 'open') list = list.filter((item) => item.status !== 'Completed' && item.status !== 'Cancelled');\nelse if (status) list = list.filter((item) => item.status.toLowerCase() === status);\nconst from = req.from_date || '';\nconst to = req.to_date || '';\nif (from) list = list.filter((item) => item.due_date && item.due_date >= from);\nif (to) list = list.filter((item) => item.due_date && item.due_date <= to);\nconst meeting = String(req.meeting || '').trim().toLocaleLowerCase();\nif (meeting) list = list.filter((item) => String(item.source_meeting || '').toLocaleLowerCase().includes(meeting));\nlist.sort((a, b) => (a.due_date || '9999-12-31').localeCompare(b.due_date || '9999-12-31') || a.commitment_id.localeCompare(b.commitment_id));\nconst overdue = list.filter((item) => item.status === 'Overdue');\nconst open = list.filter((item) => OPEN.includes(statusName(item.status)));\nconst completed = list.filter((item) => item.status === 'Completed');\nconst cancelled = list.filter((item) => item.status === 'Cancelled');\nconst describe = (item) => `- ${item.description} (owner: ${item.owner || 'unknown'}, due: ${item.due_date || 'no deadline'}, status: ${item.status})`;\nlet response = `As of ${today}: ${list.length} commitment(s): ${overdue.length} overdue, ${open.length} open, ${completed.length} completed, ${cancelled.length} cancelled.`;\nif (list.length === 0) response = 'No tracked commitments match those filters.';\nelse {\n  if (overdue.length) response += `\\nOverdue:\\n${overdue.map(describe).join('\\n')}`;\n  if (open.length) response += `\\nOpen:\\n${open.map(describe).join('\\n')}`;\n}\nconst out = { success: true, request_type: 'list_commitments', response, commitments: list };\nif (list.some((item) => !item.due_date)) out.warnings = ['Some commitments have no valid deadline, so they cannot be judged overdue or included in date filters.'];\nreturn [{ json: out }];\n"
+        "jsCode": "const req = $('Normalize Request').first().json;\nconst today = req.today;\nconst OPEN = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];\nconst isDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;\n};\nconst statusName = (value) => {\n  const key = String(value || '').trim().toLowerCase();\n  const names = { 'in progress': 'In progress', blocked: 'Blocked', completed: 'Completed', cancelled: 'Cancelled', new: 'New', pending: 'Pending', unconfirmed: 'Unconfirmed' };\n  return names[key] || 'Unconfirmed';\n};\nconst sourceRows = $input.all().map((item) => item.json).filter((row) => row.commitment_key);\nif (req.request_type === 'update_commitment') {\n  const previous = sourceRows.find((row) => row.commitment_key === req.commitment_id);\n  if (!previous) return [{ json: { success: false, action: 'update_error', error: 'That commitment was not found in this workspace.' } }];\n  const allowed = ['New', 'Pending', 'In progress', 'Blocked', 'Completed', 'Cancelled', 'Unconfirmed'];\n  if (!allowed.includes(req.status)) return [{ json: { success: false, action: 'update_error', error: 'Unsupported commitment status.' } }];\n  const completionNotes = String(req.completion_notes || '').trim().slice(0, 500);\n  if (req.status === 'Completed' && !completionNotes) return [{ json: { success: false, action: 'update_error', error: 'Add completion notes before marking this commitment Completed.' } }];\n  return [{ json: {\n    action: 'update',\n    update: {\n      user_id: req.user_id,\n      commitment_key: previous.commitment_key,\n      status: req.status,\n      completion_date: req.status === 'Completed' ? today : '',\n      completion_notes: req.status === 'Completed' ? completionNotes : '',\n      last_updated: today,\n    },\n  } }];\n}\nconst effectiveStatus = (row) => OPEN.includes(statusName(row.status)) && isDate(row.due_date) && isDate(today) && row.due_date < today ? 'Overdue' : statusName(row.status);\nlet list = sourceRows.map((row) => ({\n  commitment_id: row.commitment_key,\n  description: row.description,\n  owner: row.owner || null,\n  assigned_person: row.owner || null,\n  recipient: row.recipient || null,\n  source_meeting: row.source_meeting || null,\n  created_date: row.created_date || null,\n  due_date: isDate(row.due_date) ? row.due_date : null,\n  status: effectiveStatus(row),\n  supporting_evidence: row.evidence || null,\n  completion_date: row.completion_date || null,\n  completion_notes: row.completion_notes || null,\n  last_updated: row.last_updated || null,\n}));\nconst person = String(req.person || '').trim().toLocaleLowerCase();\nif (person) list = list.filter((item) => `${item.owner || ''} ${item.recipient || ''} ${item.description || ''}`.toLocaleLowerCase().includes(person));\nconst status = String(req.status_filter || '').trim().toLowerCase();\nif (status === 'open') list = list.filter((item) => item.status !== 'Completed' && item.status !== 'Cancelled');\nelse if (status) list = list.filter((item) => item.status.toLowerCase() === status);\nconst from = req.from_date || '';\nconst to = req.to_date || '';\nif (from) list = list.filter((item) => item.due_date && item.due_date >= from);\nif (to) list = list.filter((item) => item.due_date && item.due_date <= to);\nconst meeting = String(req.meeting || '').trim().toLocaleLowerCase();\nif (meeting) list = list.filter((item) => String(item.source_meeting || '').toLocaleLowerCase().includes(meeting));\nlist.sort((a, b) => (a.due_date || '9999-12-31').localeCompare(b.due_date || '9999-12-31') || a.commitment_id.localeCompare(b.commitment_id));\nconst overdue = list.filter((item) => item.status === 'Overdue');\nconst open = list.filter((item) => OPEN.includes(statusName(item.status)));\nconst completed = list.filter((item) => item.status === 'Completed');\nconst cancelled = list.filter((item) => item.status === 'Cancelled');\nconst describe = (item) => `- ${item.description} (owner: ${item.owner || 'unknown'}, due: ${item.due_date || 'no deadline'}, status: ${item.status})`;\nlet response = `As of ${today}: ${list.length} commitment(s): ${overdue.length} overdue, ${open.length} open, ${completed.length} completed, ${cancelled.length} cancelled.`;\nif (list.length === 0) response = 'No tracked commitments match those filters.';\nelse {\n  if (overdue.length) response += `\\nOverdue:\\n${overdue.map(describe).join('\\n')}`;\n  if (open.length) response += `\\nOpen:\\n${open.map(describe).join('\\n')}`;\n}\nconst out = { success: true, request_type: 'list_commitments', response, commitments: list };\nif (list.some((item) => !item.due_date)) out.warnings = ['Some commitments have no valid deadline, so they cannot be judged overdue or included in date filters.'];\nreturn [{ json: out }];\n"
       }
     },
     {
@@ -148,6 +148,19 @@
         1120,
         220
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $input.first().json || {};\nconst parts = new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',\n}).formatToParts(new Date()).filter((part) => part.type !== 'literal').map((part) => part.value);\nreturn [{ json: {\n  ...request,\n  // Sub-workflows may be called by a Form Trigger instead of the API router.\n  // Keep the deployment single-team even when a caller includes forged IDs.\n  user_id: 'chaitanya-test',\n  bank_id: 'meeting-agent-test',\n  today: parts.join('-'),\n} }];\n"
+      },
+      "id": "2379b751-8b45-4ae5-bae3-899703b89f8b",
+      "name": "Normalize Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        120,
+        300
+      ]
     }
   ],
   "connections": {
@@ -155,7 +168,7 @@
       "main": [
         [
           {
-            "node": "Get Commitments",
+            "node": "Normalize Request",
             "type": "main",
             "index": 0
           }
@@ -209,6 +222,17 @@
     },
     "Build Update Response": {
       "main": []
+    },
+    "Normalize Request": {
+      "main": [
+        [
+          {
+            "node": "Get Commitments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "settings": {

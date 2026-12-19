@@ -81,7 +81,7 @@
             {
               "keyName": "user_id",
               "condition": "eq",
-              "keyValue": "={{ $(\"Start\").first().json.user_id }}"
+              "keyValue": "={{ $(\"Normalize Request\").first().json.user_id }}"
             }
           ]
         },
@@ -100,7 +100,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const req = $('Start').first().json;\nconst recalls = $('Recall Memories').first().json.results || [];\nconst memories = recalls.slice(0, 30).map((memory) => {\n  const date = memory.mentioned_at || memory.occurred_start || 'undated';\n  const id = memory.document_id || memory.id || '';\n  return `- [${date}${id ? `; source ${id}` : ''}] ${String(memory.text || '').slice(0, 2500)}`;\n}).join('\\n') || '(none)';\nconst validDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;\n};\nconst openStates = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];\nconst rows = $input.all().map((item) => item.json).filter((row) => row.commitment_key).map((row) => ({\n  ...row,\n  status: openStates.includes(row.status) && validDate(row.due_date) && row.due_date < req.today ? 'Overdue' : row.status,\n}));\nconst commitments = rows.filter((row) => !['Completed', 'Cancelled'].includes(row.status));\nconst format = (row) => `- [${row.commitment_key}] ${row.description} | owner=${row.owner || 'unconfirmed'} | due=${row.due_date || 'not stated'} | status=${row.status} | source=${row.source_meeting || 'unknown'}${row.evidence ? ` | evidence=${row.evidence}` : ''}`;\nconst system = 'Prepare a concise meeting briefing using only the historical memories and commitments provided. Do not invent meeting history or generic risks. Clearly identify unknown details, uncertain owners, and conflicts. Preserve source dates and meeting references where supplied. Return only one JSON object.';\nconst prompt = `TODAY: ${req.today}\\nUPCOMING MEETING: ${req.meeting_title || 'not provided'} (${req.meeting_date || 'date not provided'})\\nPARTICIPANTS: ${(req.participants || []).join(', ') || 'not provided'}\\n\\nOPEN OR OVERDUE COMMITMENTS:\\n${commitments.map(format).join('\\n') || '(none)'}\\n\\nRELEVANT HISTORICAL MEMORIES:\\n${memories}\\n\\nReturn JSON: {\"summary\":string,\"previous_context\":[string],\"previous_decisions\":[string],\"participant_responsibilities\":[string],\"open_commitments\":[string],\"overdue_commitments\":[string],\"unresolved_issues\":[string],\"suggested_agenda\":[string],\"topics_to_raise\":[string],\"risks_or_contradictions\":[string],\"suggested_questions\":[string],\"warnings\":[string]}. Do not make up history, owners, dates, or risks.`;\nreturn [{ json: { prompt, system, memory_count: recalls.length, open_commitments_raw: commitments } }];\n"
+        "jsCode": "const req = $('Normalize Request').first().json;\nconst recalls = $('Recall Memories').first().json.results || [];\nconst memories = recalls.slice(0, 30).map((memory) => {\n  const date = memory.mentioned_at || memory.occurred_start || 'undated';\n  const id = memory.document_id || memory.id || '';\n  return `- [${date}${id ? `; source ${id}` : ''}] ${String(memory.text || '').slice(0, 2500)}`;\n}).join('\\n') || '(none)';\nconst validDate = (value) => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [year, month, day] = value.split('-').map(Number);\n  const date = new Date(Date.UTC(year, month - 1, day));\n  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;\n};\nconst openStates = ['New', 'Pending', 'In progress', 'Blocked', 'Unconfirmed'];\nconst rows = $input.all().map((item) => item.json).filter((row) => row.commitment_key).map((row) => ({\n  ...row,\n  status: openStates.includes(row.status) && validDate(row.due_date) && row.due_date < req.today ? 'Overdue' : row.status,\n}));\nconst commitments = rows.filter((row) => !['Completed', 'Cancelled'].includes(row.status));\nconst format = (row) => `- [${row.commitment_key}] ${row.description} | owner=${row.owner || 'unconfirmed'} | due=${row.due_date || 'not stated'} | status=${row.status} | source=${row.source_meeting || 'unknown'}${row.evidence ? ` | evidence=${row.evidence}` : ''}`;\nconst system = 'Prepare a concise meeting briefing using only the historical memories and commitments provided. Do not invent meeting history or generic risks. Clearly identify unknown details, uncertain owners, and conflicts. Preserve source dates and meeting references where supplied. Return only one JSON object.';\nconst prompt = `TODAY: ${req.today}\\nUPCOMING MEETING: ${req.meeting_title || 'not provided'} (${req.meeting_date || 'date not provided'})\\nPARTICIPANTS: ${(req.participants || []).join(', ') || 'not provided'}\\n\\nOPEN OR OVERDUE COMMITMENTS:\\n${commitments.map(format).join('\\n') || '(none)'}\\n\\nRELEVANT HISTORICAL MEMORIES:\\n${memories}\\n\\nReturn JSON: {\"summary\":string,\"previous_context\":[string],\"previous_decisions\":[string],\"participant_responsibilities\":[string],\"open_commitments\":[string],\"overdue_commitments\":[string],\"unresolved_issues\":[string],\"suggested_agenda\":[string],\"topics_to_raise\":[string],\"risks_or_contradictions\":[string],\"suggested_questions\":[string],\"warnings\":[string]}. Do not make up history, owners, dates, or risks.`;\nreturn [{ json: { prompt, system, memory_count: recalls.length, open_commitments_raw: commitments } }];\n"
       }
     },
     {
@@ -158,8 +158,21 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const req = $('Start').first().json;\nconst context = $('Build Briefing Prompt').first().json;\nconst raw = String($input.first().json.text || '{}').replace(/^\\s*```(?:json)?/i, '').replace(/```\\s*$/, '').trim();\nlet result;\nconst warnings = [];\ntry {\n  result = JSON.parse(raw);\n} catch {\n  result = {};\n  warnings.push('The briefing response could not be parsed.');\n}\nconst strings = (value) => Array.isArray(value) ? value.filter((item) => typeof item === 'string').slice(0, 30) : [];\nconst briefing = {\n  summary: typeof result.summary === 'string' && result.summary.trim() ? result.summary.trim() : (context.memory_count ? 'The model did not return a summary.' : 'No earlier memory was found for this request.'),\n  previous_context: strings(result.previous_context),\n  previous_decisions: strings(result.previous_decisions),\n  participant_responsibilities: strings(result.participant_responsibilities),\n  open_commitments: strings(result.open_commitments),\n  overdue_commitments: strings(result.overdue_commitments),\n  unresolved_issues: strings(result.unresolved_issues),\n  suggested_agenda: strings(result.suggested_agenda),\n  topics_to_raise: strings(result.topics_to_raise),\n  risks_or_contradictions: strings(result.risks_or_contradictions),\n  suggested_questions: strings(result.suggested_questions),\n};\nconst modelWarnings = strings(result.warnings);\nreturn [{ json: {\n  success: true,\n  request_type: 'prepare_meeting',\n  response: briefing.summary,\n  briefing,\n  commitments: context.open_commitments_raw,\n  memories_used: { count: context.memory_count },\n  warnings: warnings.concat(modelWarnings),\n} }];\n"
+        "jsCode": "const req = $('Normalize Request').first().json;\nconst context = $('Build Briefing Prompt').first().json;\nconst raw = String($input.first().json.text || '{}').replace(/^\\s*```(?:json)?/i, '').replace(/```\\s*$/, '').trim();\nlet result;\nconst warnings = [];\ntry {\n  result = JSON.parse(raw);\n} catch {\n  result = {};\n  warnings.push('The briefing response could not be parsed.');\n}\nconst strings = (value) => Array.isArray(value) ? value.filter((item) => typeof item === 'string').slice(0, 30) : [];\nconst briefing = {\n  summary: typeof result.summary === 'string' && result.summary.trim() ? result.summary.trim() : (context.memory_count ? 'The model did not return a summary.' : 'No earlier memory was found for this request.'),\n  previous_context: strings(result.previous_context),\n  previous_decisions: strings(result.previous_decisions),\n  participant_responsibilities: strings(result.participant_responsibilities),\n  open_commitments: strings(result.open_commitments),\n  overdue_commitments: strings(result.overdue_commitments),\n  unresolved_issues: strings(result.unresolved_issues),\n  suggested_agenda: strings(result.suggested_agenda),\n  topics_to_raise: strings(result.topics_to_raise),\n  risks_or_contradictions: strings(result.risks_or_contradictions),\n  suggested_questions: strings(result.suggested_questions),\n};\nconst modelWarnings = strings(result.warnings);\nreturn [{ json: {\n  success: true,\n  request_type: 'prepare_meeting',\n  response: briefing.summary,\n  briefing,\n  commitments: context.open_commitments_raw,\n  memories_used: { count: context.memory_count },\n  warnings: warnings.concat(modelWarnings),\n} }];\n"
       }
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $input.first().json || {};\nconst parts = new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',\n}).formatToParts(new Date()).filter((part) => part.type !== 'literal').map((part) => part.value);\nreturn [{ json: {\n  ...request,\n  // Sub-workflows may be called by a Form Trigger instead of the API router.\n  // Keep the deployment single-team even when a caller includes forged IDs.\n  user_id: 'chaitanya-test',\n  bank_id: 'meeting-agent-test',\n  today: parts.join('-'),\n} }];\n"
+      },
+      "id": "299f3ed9-afee-4feb-b942-b57a5f50afcc",
+      "name": "Normalize Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        120,
+        300
+      ]
     }
   ],
   "connections": {
@@ -167,7 +180,7 @@
       "main": [
         [
           {
-            "node": "Build Recall Query",
+            "node": "Normalize Request",
             "type": "main",
             "index": 0
           }
@@ -235,6 +248,17 @@
           {
             "node": "Write Briefing",
             "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Request": {
+      "main": [
+        [
+          {
+            "node": "Build Recall Query",
+            "type": "main",
             "index": 0
           }
         ]
